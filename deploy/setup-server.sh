@@ -208,7 +208,9 @@ fi
 
 # ---------------------------------------------------------------------------------------------
 log "Preparing $APP_DIR"
-install -d -m 750 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$APP_DIR" "$APP_DIR/caddy" "$APP_DIR/caddy/conf.d" "$APP_DIR/releases"
+install -d -m 750 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$APP_DIR" "$APP_DIR/releases"
+# Caddy reads its config without root's override rights, so these stay world-readable (no secrets inside).
+install -d -m 755 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$APP_DIR/caddy" "$APP_DIR/caddy/conf.d"
 install -d -m 700 -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$APP_DIR/backups"
 for f in docker-compose.prod.yml caddy/Caddyfile deploy.sh backup-db.sh restore-db.sh; do
   # Only fill in missing files; later versions arrive with every deploy.

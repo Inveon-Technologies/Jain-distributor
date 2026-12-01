@@ -59,6 +59,10 @@ write_caddy_extras() {
   else
     rm -f caddy/conf.d/www.caddy
   fi
+  # Caddy runs without capabilities (no DAC_OVERRIDE), so its config must be world-readable even
+  # though the files belong to the deploy user. It holds no secrets.
+  chmod 755 caddy caddy/conf.d
+  find caddy -type f -exec chmod 644 {} +
 }
 
 snapshot() { # save the running release so it can be restored
@@ -180,6 +184,10 @@ cmd_deploy() {
     return 0
   fi
 
+  if [ -z "$(grep '^API_IMAGE=' "$REL_DIR/previous/release" | cut -d= -f2-)" ]; then
+    log "deploy of $tag failed and there is no earlier release to roll back to (first deploy)"
+    exit 1
+  fi
   log "deploy of $tag failed, rolling back"
   restore_snapshot
   if start_stack && wait_healthy; then
