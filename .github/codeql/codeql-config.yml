@@ -1,0 +1,11 @@
+name: Jain distributor CodeQL config
+
+# security-and-quality adds maintainability checks on top of the default security queries.
+queries:
+  - uses: security-and-quality
+
+paths-ignore:
+  - "**/node_modules"
+  - ".next"
+  - "backend/dist"
+  - "public"
