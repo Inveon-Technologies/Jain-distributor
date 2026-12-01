@@ -84,6 +84,12 @@ interface AppContextType {
     transcribedText: string;
     items: OrderItem[];
   }) => Promise<Order>;
+  /** Salesperson (within 30 min) or admin changes an order's items. */
+  updateOrder: (orderId: string, data: { transcribedText: string; items: OrderItem[] }) => Promise<Order>;
+  /** Admin moves an order to DELIVERED / CANCELLED (or back to CONFIRMED). */
+  setOrderStatus: (orderId: string, status: Order["status"]) => Promise<Result>;
+  /** Admin removes an order; it disappears from all lists and reports. */
+  deleteOrder: (orderId: string) => Promise<Result>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -419,6 +425,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return created;
   };
 
+  const updateOrder: AppContextType["updateOrder"] = async (orderId, { transcribedText, items }) => {
+    const { data } = await apiFetch<{ data: Parameters<typeof toOrder>[0] }>(`/orders/${orderId}`, {
+      method: "PATCH",
+      body: { transcribedText, items: items.map(fromOrderItem) },
+    });
+    const updated = toOrder(data);
+    setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+    return updated;
+  };
+
+  const setOrderStatus: AppContextType["setOrderStatus"] = (orderId, status) =>
+    mutate(
+      () => apiFetch(`/orders/${orderId}`, { method: "PATCH", body: { status } }),
+      () => loadOrders(role),
+    );
+
+  const deleteOrder: AppContextType["deleteOrder"] = (orderId) =>
+    mutate(
+      () => apiFetch(`/orders/${orderId}`, { method: "DELETE" }),
+      async () => {
+        setOrders((prev) => prev.filter((o) => o.id !== orderId));
+        await loadOrders(role);
+      },
+    );
+
   return (
     <AppContext.Provider
       value={{
@@ -455,6 +486,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         changePassword,
         resetSalespersonPassword,
         createOrder,
+        updateOrder,
+        setOrderStatus,
+        deleteOrder,
       }}
     >
       {children}

@@ -11,7 +11,6 @@ import { autoBilingualName } from "@/utils/transliterate";
 import {
   Store,
   MapPin,
-  Plus,
   Phone,
   ShoppingCart,
   ArrowRight,
@@ -117,14 +116,6 @@ function ShopsContent() {
             <span>{t.switchVillage}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => router.push(`/sales/shops/new?village=${currentVillage.id}`)}
-            className="px-4 py-2 rounded-xl bg-brand-primary hover:bg-brand-deep text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-sm transition"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{t.addNewShop}</span>
-          </button>
         </div>
       </div>
 
@@ -152,12 +143,11 @@ function ShopsContent() {
             <p className="text-slate-500 text-sm font-medium">
               {t.noShopsFound}
             </p>
-            <button
-              onClick={() => router.push(`/sales/shops/new?village=${currentVillage.id}`)}
-              className="px-4 py-2 rounded-xl bg-brand-primary text-white text-xs font-bold"
-            >
-              + {t.addNewShop}
-            </button>
+            <p className="text-slate-400 text-xs">
+              {language === "mr"
+                ? "नवीन दुकान जोडण्यासाठी अ‍ॅडमिनशी संपर्क साधा."
+                : "Ask the admin to add new shops."}
+            </p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

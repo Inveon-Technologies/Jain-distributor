@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useApp } from "@/context/AppContext";
+import { QuantityStepper } from "@/components/common/QuantityStepper";
 import { DataGate } from "@/components/common/DataGate";
 import { translations } from "@/data/translations";
 import { BilingualName } from "@/components/common/BilingualName";
@@ -13,8 +14,6 @@ import {
   ArrowRight,
   Search,
   Trash2,
-  Plus,
-  Minus,
   ShoppingCart,
   X,
 } from "lucide-react";
@@ -119,12 +118,8 @@ function RecordOrderContent() {
     setShowDropdown(false);
   };
 
-  const handleQuantityChange = (index: number, delta: number) => {
-    setCart((prev) =>
-      prev.map((item, i) =>
-        i === index ? { ...item, quantity: Math.max(1, item.quantity + delta) } : item
-      )
-    );
+  const handleSetQuantity = (index: number, quantity: number) => {
+    setCart((prev) => prev.map((item, i) => (i === index ? { ...item, quantity } : item)));
   };
 
   const handleRemoveItem = (index: number) => {
@@ -298,25 +293,11 @@ function RecordOrderContent() {
 
                 {/* Quantity controls + remove */}
                 <div className="flex items-center gap-2 shrink-0">
-                  <div className="flex items-center bg-slate-100 rounded-xl p-1 border border-slate-200/80">
-                    <button
-                      type="button"
-                      onClick={() => handleQuantityChange(idx, -1)}
-                      className="w-7 h-7 rounded-lg bg-white text-slate-700 font-bold hover:bg-slate-200 flex items-center justify-center transition"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="w-10 text-center font-black text-sm text-slate-900">
-                      {item.quantity}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleQuantityChange(idx, 1)}
-                      className="w-7 h-7 rounded-lg bg-brand-primary text-white font-bold hover:bg-brand-deep flex items-center justify-center transition"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+                  <QuantityStepper
+                    value={item.quantity}
+                    onChange={(q) => handleSetQuantity(idx, q)}
+                    label={item.marathiName || item.name}
+                  />
                   <button
                     type="button"
                     onClick={() => handleRemoveItem(idx)}

@@ -6,20 +6,37 @@ import { useApp } from "@/context/AppContext";
 import { translations } from "@/data/translations";
 import { formatBilingual } from "@/utils/transliterate";
 import { BilingualName } from "@/components/common/BilingualName";
+import type { Order } from "@/data/types";
+import { OrderStatusBadge } from "@/components/admin/OrderStatusBadge";
 import {
   Search,
   MapPin,
   ArrowRight,
-  CheckCircle2,
+  Ban,
+  Trash2,
 } from "lucide-react";
 
 export default function AdminOrdersPage() {
   const router = useRouter();
-  const { language, orders, shops, villages, salespersons } = useApp();
+  const { language, orders, shops, villages, salespersons, setOrderStatus, deleteOrder } = useApp();
   const t = translations[language];
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedVillageFilter, setSelectedVillageFilter] = useState("ALL");
+  const [selectedSalespersonFilter, setSelectedSalespersonFilter] = useState("ALL");
+  /** Order waiting for the admin to confirm a cancel or delete. */
+  const [pendingAction, setPendingAction] = useState<{ order: Order; action: "cancel" | "delete" } | null>(null);
+  const [working, setWorking] = useState(false);
+  const mr = language === "mr";
+
+  const confirmPendingAction = async () => {
+    if (!pendingAction || working) return;
+    setWorking(true);
+    const { order, action } = pendingAction;
+    const result = action === "delete" ? await deleteOrder(order.id) : await setOrderStatus(order.id, "CANCELLED");
+    setWorking(false);
+    if (result.success) setPendingAction(null);
+  };
 
   const filteredOrders = orders.filter((order) => {
     const shop = shops.find((s) => s.id === order.shopId);
@@ -31,7 +48,10 @@ export default function AdminOrdersPage() {
     const matchesVillage =
       selectedVillageFilter === "ALL" || order.villageId === selectedVillageFilter;
 
-    return matchesSearch && matchesVillage;
+    const matchesSalesperson =
+      selectedSalespersonFilter === "ALL" || order.salespersonId === selectedSalespersonFilter;
+
+    return matchesSearch && matchesVillage && matchesSalesperson;
   });
 
   return (
@@ -73,7 +93,20 @@ export default function AdminOrdersPage() {
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={selectedSalespersonFilter}
+            onChange={(e) => setSelectedSalespersonFilter(e.target.value)}
+            aria-label={mr ? "सेल्समननुसार ऑर्डर्स" : "Orders by salesperson"}
+            className="px-4 py-2.5 rounded-2xl bg-white border border-slate-200 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-primary/30"
+          >
+            <option value="ALL">{mr ? "सर्व सेल्समन" : "All Salespersons"}</option>
+            {salespersons.map((sp) => (
+              <option key={sp.id} value={sp.id}>
+                {formatBilingual(sp.name, sp.nameEn ?? "", language)}
+              </option>
+            ))}
+          </select>
           <select
             value={selectedVillageFilter}
             onChange={(e) => setSelectedVillageFilter(e.target.value)}
@@ -153,21 +186,38 @@ export default function AdminOrdersPage() {
                     </td>
 
                     <td className="py-3.5 px-4">
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 text-brand-primary border border-emerald-200 text-xs font-bold">
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>{t.confirmed}</span>
-                      </span>
+                      <OrderStatusBadge status={order.status} language={language} />
                     </td>
 
-                    <td className="py-3.5 px-4 text-center">
-                      <button
-                        type="button"
-                        onClick={() => router.push(`/admin/orders/${order.id}`)}
-                        className="px-3 py-1.5 rounded-xl border border-brand-primary text-brand-primary hover:bg-emerald-50 font-bold text-xs flex items-center gap-1 mx-auto transition cursor-pointer"
-                      >
-                        <span>{t.viewDetails}</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </button>
+                    <td className="py-3.5 px-4">
+                      <div className="flex items-center justify-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => router.push(`/admin/orders/${order.id}`)}
+                          className="px-3 py-1.5 rounded-xl border border-brand-primary text-brand-primary hover:bg-emerald-50 font-bold text-xs flex items-center gap-1 whitespace-nowrap transition cursor-pointer"
+                        >
+                          <span>{t.viewDetails}</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                        {order.status !== "CANCELLED" && (
+                          <button
+                            type="button"
+                            onClick={() => setPendingAction({ order, action: "cancel" })}
+                            title={mr ? "ऑर्डर रद्द करा" : "Cancel order"}
+                            className="p-1.5 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-xl transition cursor-pointer"
+                          >
+                            <Ban className="w-4 h-4" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setPendingAction({ order, action: "delete" })}
+                          title={mr ? "ऑर्डर हटवा" : "Delete order"}
+                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -176,6 +226,61 @@ export default function AdminOrdersPage() {
           </table>
         </div>
       </div>
+
+      {/* Cancel / Delete Confirmation Modal */}
+      {pendingAction && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-6 sm:p-7 max-w-sm w-full shadow-2xl border border-slate-100 space-y-4">
+            <div className="flex items-center gap-3">
+              <div
+                className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
+                  pendingAction.action === "delete" ? "bg-red-50 text-red-600" : "bg-amber-50 text-amber-600"
+                }`}
+              >
+                {pendingAction.action === "delete" ? <Trash2 className="w-5 h-5" /> : <Ban className="w-5 h-5" />}
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  {pendingAction.action === "delete"
+                    ? mr ? "ऑर्डर हटवायची?" : "Delete this order?"
+                    : mr ? "ऑर्डर रद्द करायची?" : "Cancel this order?"}
+                </h3>
+                <span className="text-xs text-slate-600 font-mono font-bold">{pendingAction.order.displayId}</span>
+              </div>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {pendingAction.action === "delete"
+                ? mr
+                  ? "ही ऑर्डर सर्व याद्या, डॅशबोर्ड आणि अहवालांमधून काढली जाईल."
+                  : "The order will be removed from all lists, the dashboard and reports."
+                : mr
+                  ? "ऑर्डर यादीत 'रद्द' म्हणून दिसेल आणि विक्रीच्या आकड्यांत मोजली जाणार नाही."
+                  : "The order stays in the list as Cancelled and is no longer counted in sales."}
+            </p>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingAction(null)}
+                className="flex-1 py-2 px-3 rounded-xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-50 cursor-pointer"
+              >
+                {mr ? "मागे" : "Go Back"}
+              </button>
+              <button
+                type="button"
+                onClick={confirmPendingAction}
+                disabled={working}
+                className={`flex-1 py-2 px-3 rounded-xl text-white font-bold text-xs shadow-xs transition cursor-pointer disabled:opacity-60 ${
+                  pendingAction.action === "delete" ? "bg-red-600 hover:bg-red-700" : "bg-amber-600 hover:bg-amber-700"
+                }`}
+              >
+                {pendingAction.action === "delete"
+                  ? mr ? "होय, हटवा" : "Yes, Delete"
+                  : mr ? "होय, रद्द करा" : "Yes, Cancel Order"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -7,6 +7,26 @@ notes when the matching `vx.y.z` tag is pushed.
 
 ## [Unreleased]
 
+### Added
+
+- Admin Orders: filter by salesperson, cancel an order, and delete an order. A deleted order is
+  moved to the new `deleted_orders` table (migration 005), so it disappears from every list,
+  dashboard, report and export but can still be looked up or put back by hand.
+- Order receipts print in Marathi or English: the admin picks the language each time. Items
+  without a Marathi name in the Item Master print with their English name.
+- Print button on the Sales & Items Report (prints the summary and all three tables).
+- Salespersons can tap the quantity and type it (for example 100) instead of pressing + and −.
+- Salespersons can edit their own confirmed order for 30 minutes after confirming it, from Today's
+  Orders. The 30 minutes count from the first confirmation and are not restarted by edits. After
+  that, or once the order is delivered or cancelled, it is locked (`PATCH /orders/:id` answers
+  403 `ORDER_LOCKED`). Admins can still change any order.
+
+### Changed
+
+- Only admins can add shops (`POST /shops` is admin-only). The salesperson app no longer has an
+  "Add new shop" screen; the admin Shops page has an "Add New Shop" button. Salespersons can still
+  correct shop details as before.
+
 ### Removed
 
 - Voice ordering is gone: the `/voice/transcribe` and `/voice/config` endpoints, the speech-to-text

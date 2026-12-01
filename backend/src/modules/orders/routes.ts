@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { pool, withTransaction } from "../../db/pool.js";
-import { badRequest, forbidden, notFound } from "../../lib/errors.js";
+import { badRequest, forbidden, HttpError, notFound } from "../../lib/errors.js";
 import { idParams, isoDate, pageMeta, pagination, uuid } from "../../lib/schemas.js";
 import { businessDayRange } from "../../lib/time.js";
 import { parse } from "../../lib/validate.js";
@@ -13,6 +13,9 @@ import { isPriceToken, parseOrderText, sizeOf } from "../voice/parser.js";
 
 export const ordersRouter = Router();
 ordersRouter.use(authenticate);
+
+/** Salespersons can change their own order for this long after confirming it; then it is locked. */
+export const SALES_EDIT_WINDOW_MINUTES = 30;
 
 const orderStatus = z.enum(["CONFIRMED", "DELIVERED", "CANCELLED"]);
 
@@ -67,6 +70,7 @@ const ORDER_SELECT = `
   SELECT o.id, o.order_number AS "orderNumber", 'ORD-' || o.order_number AS "displayId",
          o.transcribed_text AS "transcribedText", o.items, o.status, o.notes,
          o.created_at AS "createdAt", o.updated_at AS "updatedAt",
+         o.created_at + make_interval(mins => ${SALES_EDIT_WINDOW_MINUTES}) AS "editableUntil",
          o.salesperson_id AS "salespersonId", o.village_id AS "villageId", o.shop_id AS "shopId",
          json_build_object('id', u.id, 'name', u.name, 'nameEn', u.name_en, 'mobile', u.mobile) AS salesperson,
          json_build_object('id', v.id, 'marathiName', v.marathi_name, 'englishName', v.english_name) AS village,
@@ -199,12 +203,27 @@ ordersRouter.get("/:id", async (req, res) => {
   res.json({ data: await getOrder(id, currentUser(req)) });
 });
 
-/** PATCH /orders/:id – admin corrects a transcription / items or moves the order through its lifecycle. */
-ordersRouter.patch("/:id", requireAdmin, async (req, res) => {
+/**
+ * PATCH /orders/:id – admin corrects a transcription / items or moves the order through its lifecycle.
+ * A salesperson may change the items, text and notes of their own confirmed order within
+ * SALES_EDIT_WINDOW_MINUTES of confirming it (counted from the first confirmation, not restarted by edits).
+ */
+ordersRouter.patch("/:id", async (req, res) => {
   const user = currentUser(req);
   const { id } = parse(idParams, req.params);
   const b = parse(updateBody, req.body);
-  await getOrder(id, user);
+  const order = await getOrder(id, user);
+  if (user.role === "SALESPERSON") {
+    if (b.status !== undefined) throw forbidden();
+    if (order.status !== "CONFIRMED" || Date.now() > new Date(order.editableUntil).getTime()) {
+      throw new HttpError(
+        403,
+        "ORDER_LOCKED",
+        `Orders can only be edited within ${SALES_EDIT_WINDOW_MINUTES} minutes of confirming them.`,
+      );
+    }
+    if (b.items && !b.items.length) throw badRequest("An order needs at least one item.");
+  }
   await pool.query(
     `UPDATE orders SET
        transcribed_text = COALESCE($2, transcribed_text),
@@ -217,4 +236,22 @@ ordersRouter.patch("/:id", requireAdmin, async (req, res) => {
       b.notes ?? null, b.status ?? null],
   );
   res.json({ data: await getOrder(id, user) });
+});
+
+/**
+ * DELETE /orders/:id – admin removes an order. It is moved to deleted_orders (kept for lookup or manual
+ * restore) so it no longer appears in any list, dashboard, report or export.
+ */
+ordersRouter.delete("/:id", requireAdmin, async (req, res) => {
+  const user = currentUser(req);
+  const { id } = parse(idParams, req.params);
+  await getOrder(id, user);
+  await withTransaction(async (client) => {
+    await client.query(
+      `INSERT INTO deleted_orders SELECT o.*, now(), $2 FROM orders o WHERE o.id = $1`,
+      [id, user.id],
+    );
+    await client.query("DELETE FROM orders WHERE id = $1", [id]);
+  });
+  res.status(204).end();
 });

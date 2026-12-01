@@ -7,16 +7,37 @@ import { DataGate } from "@/components/common/DataGate";
 import { translations } from "@/data/translations";
 import { BilingualName } from "@/components/common/BilingualName";
 import { apiFetch, toOrder, ApiOrder } from "@/lib/api";
-import type { Order, Salesperson, Shop, Village } from "@/data/types";
+import type { Order, OrderItem, Salesperson, Shop, Village } from "@/data/types";
+import { OrderStatusBadge } from "@/components/admin/OrderStatusBadge";
 import {
   ArrowLeft,
   Store,
   User,
   Mic,
   Package,
-  CheckCircle2,
   Printer,
 } from "lucide-react";
+
+type PrintLang = "mr" | "en";
+
+const DEVANAGARI = /[\u0900-\u097F]/;
+
+/**
+ * Item name and unit for the printed receipt. Lines are stored as "मराठी (English)" or, for Item
+ * Master lines, as the Marathi/spoken name plus the master's English name. Marathi falls back to
+ * English when the item has no Marathi name.
+ */
+function printedItem(it: OrderItem, lang: PrintLang): { name: string; unit: string } {
+  const nameMatch = it.name.match(/^(.*?)\s*\((.*?)\)$/);
+  const unitMatch = it.unit.match(/^(.*?)\s*\((.*?)\)$/);
+  const mrName = nameMatch ? nameMatch[1] : it.name;
+  const enName = it.itemName || (nameMatch ? nameMatch[2] : it.name);
+  if (lang === "en") return { name: enName, unit: unitMatch ? unitMatch[2] : it.unit };
+  return {
+    name: DEVANAGARI.test(mrName) ? mrName : enName,
+    unit: unitMatch ? unitMatch[1] : it.unit,
+  };
+}
 
 type Raw<K extends string> = { id: string } & Partial<Record<K, string | null>>;
 /** What GET /orders/:id returns next to the order itself. */
@@ -100,11 +121,26 @@ export default function OrderDetailsPage() {
   const village = villages.find((v) => v.id === order?.villageId) || fetchedMeta?.village;
   const salesperson = salespersons.find((s) => s.id === order?.salespersonId) || fetchedMeta?.salesperson;
 
-  const handlePrint = () => {
-    if (typeof window !== "undefined") {
-      window.print();
-    }
+  /** Language of the printed receipt; the admin picks it each time they print. */
+  const [printLang, setPrintLang] = useState<PrintLang>(language);
+  const [printMenuOpen, setPrintMenuOpen] = useState(false);
+  /** Picks the Marathi or English text for the printed receipt. */
+  const P = (mrText: string | null | undefined, enText: string | null | undefined) =>
+    (printLang === "mr" ? mrText : enText) ?? "";
+
+  const handlePrint = (lang: PrintLang) => {
+    setPrintLang(lang);
+    setPrintMenuOpen(false);
+    // Let React render the receipt in the chosen language before the print dialog opens.
+    if (typeof window !== "undefined") setTimeout(() => window.print(), 50);
   };
+
+  const statusLabel =
+    order?.status === "CANCELLED"
+      ? P("रद्द", "Cancelled")
+      : order?.status === "DELIVERED"
+        ? P("वितरीत", "Delivered")
+        : P("निश्चित", "Confirmed");
 
   const totalQuantity =
     order?.items.reduce((acc, curr) => acc + curr.quantity, 0) || 0;
@@ -131,6 +167,50 @@ export default function OrderDetailsPage() {
       {/* 1. SCREEN VIEW (Hidden during print)                                      */}
       {/* ========================================================================= */}
       <div className="space-y-6 print:hidden">
+        {printMenuOpen && (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setPrintMenuOpen(false)}
+          >
+            <div
+              className="bg-white rounded-3xl p-6 max-w-sm w-full shadow-2xl border border-slate-100 space-y-4"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-brand-primary flex items-center justify-center shrink-0">
+                  <Printer className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    {language === "mr" ? "पावती कोणत्या भाषेत प्रिंट करायची?" : "Print the receipt in which language?"}
+                  </h3>
+                  <span className="text-xs text-slate-500 font-mono font-bold">{order.displayId}</span>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handlePrint("mr")}
+                  className="py-3 rounded-xl bg-brand-primary hover:bg-brand-deep text-white font-bold text-sm transition cursor-pointer"
+                >
+                  मराठी
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePrint("en")}
+                  className="py-3 rounded-xl border-2 border-brand-primary text-brand-primary hover:bg-emerald-50 font-bold text-sm transition cursor-pointer"
+                >
+                  English
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-400">
+                {language === "mr"
+                  ? "ज्या वस्तूंचे मराठी नाव आयटम मास्टरमध्ये नाही, त्या इंग्रजी नावाने छापल्या जातील."
+                  : "Items without a Marathi name in the Item Master print with their English name."}
+              </p>
+            </div>
+          </div>
+        )}
         {/* Top Header & Breadcrumb Back */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -160,7 +240,7 @@ export default function OrderDetailsPage() {
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={handlePrint}
+              onClick={() => setPrintMenuOpen(true)}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold shadow-2xs transition cursor-pointer"
               title={language === "mr" ? "ऑर्डर प्रिंट करा" : "Print Order"}
             >
@@ -168,10 +248,7 @@ export default function OrderDetailsPage() {
               <span>{language === "mr" ? "प्रिंट काढा" : "Print"}</span>
             </button>
 
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 text-brand-primary border border-emerald-200 text-xs font-bold">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{t.confirmed}</span>
-            </span>
+            <OrderStatusBadge status={order.status} language={language} />
           </div>
         </div>
 
@@ -386,7 +463,7 @@ export default function OrderDetailsPage() {
 
               <button
                 type="button"
-                onClick={handlePrint}
+                onClick={() => setPrintMenuOpen(true)}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand-primary hover:bg-brand-deep text-white text-xs font-bold shadow-xs hover:shadow-md transition cursor-pointer active:scale-95"
                 title={language === "mr" ? "ऑर्डर पावती प्रिंट करा" : "Print Order Receipt"}
               >
@@ -401,7 +478,7 @@ export default function OrderDetailsPage() {
       {/* ========================================================================= */}
       {/* 2. DEDICATED PRINTABLE ORDER RECEIPT / DELIVERY CHALLAN (Print Only)      */}
       {/* ========================================================================= */}
-      <div className="hidden print:block font-sans text-slate-900 bg-white p-4 max-w-4xl mx-auto">
+      <div className="hidden print:block font-sans text-slate-900 bg-white p-4 max-w-4xl mx-auto" lang={printLang}>
         {/* CSS rules for printing */}
         <style
           dangerouslySetInnerHTML={{
@@ -432,10 +509,10 @@ export default function OrderDetailsPage() {
               />
               <div>
                 <h1 className="text-2xl font-black text-slate-900 tracking-tight leading-none">
-                  JAIN DISTRIBUTOR
+                  {P("जैन डिस्ट्रीब्युटर", "JAIN DISTRIBUTOR")}
                 </h1>
                 <span className="text-xs font-bold text-slate-700 block mt-1">
-                  जैन डिस्ट्रीब्युटर • FMCG & Kirana Wholesale Distribution
+                  {P("एफएमसीजी व किराणा घाऊक वितरण", "FMCG & Kirana Wholesale Distribution")}
                 </span>
                 <span className="text-[11px] text-slate-500 block">
                   Station Road, Market Yard, Pandharpur, Dist. Solapur - 413304
@@ -448,16 +525,13 @@ export default function OrderDetailsPage() {
 
             <div className="text-right">
               <span className="inline-block px-3 py-1 bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-extrabold rounded uppercase tracking-wider mb-1">
-                Order Delivery Challan
+                {P("ऑर्डर पावती", "Order Delivery Challan")}
               </span>
-              <div className="text-sm font-bold text-slate-900">
-                अधिकृत ऑर्डर पावती
-              </div>
               <div className="text-xs font-mono font-bold text-slate-800 mt-1">
-                No: {order?.displayId}
+                {P("क्रमांक", "No")}: {order?.displayId}
               </div>
               <div className="text-[11px] text-slate-500">
-                Date: {order?.createdAt}
+                {P("दिनांक", "Date")}: {order?.createdAt}
               </div>
             </div>
           </div>
@@ -468,63 +542,63 @@ export default function OrderDetailsPage() {
           {/* Customer / Retailer Info */}
           <div className="space-y-1.5 border-r border-slate-200 pr-3">
             <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
-              ग्राहक / दुकानाची माहिती (Customer Details)
+              {P("ग्राहक / दुकानाची माहिती", "Customer Details")}
             </span>
             <div className="text-sm font-black text-slate-900">
-              {shop?.name} {shop?.nameEn && <span className="font-semibold text-slate-600">({shop.nameEn})</span>}
+              {P(shop?.name || shop?.nameEn, shop?.nameEn || shop?.name)}
             </div>
             <div>
-              <span className="font-bold text-slate-700">मालक (Owner):</span>{" "}
-              {shop?.owner} {shop?.ownerEn && `(${shop.ownerEn})`}
+              <span className="font-bold text-slate-700">{P("मालक", "Owner")}:</span>{" "}
+              {P(shop?.owner || shop?.ownerEn, shop?.ownerEn || shop?.owner)}
             </div>
             <div>
-              <span className="font-bold text-slate-700">गाव (Village):</span>{" "}
-              {village?.marathiName} ({village?.englishName}), {village?.taluka}
+              <span className="font-bold text-slate-700">{P("गाव", "Village")}:</span>{" "}
+              {P(village?.marathiName || village?.englishName, village?.englishName || village?.marathiName)}
+              {village?.taluka ? `, ${village.taluka}` : ""}
             </div>
             <div>
-              <span className="font-bold text-slate-700">मोबाईल (Phone):</span> {shop?.mobile}
+              <span className="font-bold text-slate-700">{P("मोबाईल", "Phone")}:</span> {shop?.mobile}
             </div>
             <div>
-              <span className="font-bold text-slate-700">पत्ता (Address):</span> {shop?.address}
+              <span className="font-bold text-slate-700">{P("पत्ता", "Address")}:</span>{" "}
+              {P(shop?.address || shop?.addressEn, shop?.addressEn || shop?.address)}
             </div>
           </div>
 
           {/* Salesperson & Dispatch Info */}
           <div className="space-y-1.5 pl-1">
             <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
-              ऑर्डर व वितरण माहिती (Order & Dispatch Info)
+              {P("ऑर्डर व वितरण माहिती", "Order & Dispatch Info")}
             </span>
             <div>
-              <span className="font-bold text-slate-700">ऑर्डर क्रमांक:</span>{" "}
+              <span className="font-bold text-slate-700">{P("ऑर्डर क्रमांक", "Order No.")}:</span>{" "}
               <span className="font-mono font-bold text-slate-900">{order?.displayId}</span>
             </div>
             <div>
-              <span className="font-bold text-slate-700">नोंदणी तारीख:</span> {order?.createdAt}
+              <span className="font-bold text-slate-700">{P("नोंदणी तारीख", "Booked On")}:</span> {order?.createdAt}
             </div>
             <div>
-              <span className="font-bold text-slate-700">सेल्समन (Booked by):</span>{" "}
-              {salesperson?.name} {salesperson?.nameEn && `(${salesperson.nameEn})`}
+              <span className="font-bold text-slate-700">{P("सेल्समन", "Booked By")}:</span>{" "}
+              {P(salesperson?.name || salesperson?.nameEn, salesperson?.nameEn || salesperson?.name)}
             </div>
+            {salesperson?.mobile && (
+              <div>
+                <span className="font-bold text-slate-700">{P("सेल्समन संपर्क", "Salesperson Phone")}:</span>{" "}
+                {salesperson.mobile}
+              </div>
+            )}
             <div>
-              <span className="font-bold text-slate-700">सेल्समन संपर्क:</span>{" "}
-              {salesperson?.mobile || "+91 98220 12345"}
-            </div>
-            <div>
-              <span className="font-bold text-slate-700">ऑर्डर स्थिती:</span>{" "}
-              <span className="font-bold text-emerald-700">CONFIRMED (नोंद पूर्ण)</span>
-            </div>
-            <div>
-              <span className="font-bold text-slate-700">नोंदणी पद्धत:</span>{" "}
-              <span>मराठी व्हॉईस इनपुट (Voice Speech-to-Text)</span>
+              <span className="font-bold text-slate-700">{P("ऑर्डर स्थिती", "Order Status")}:</span>{" "}
+              <span className="font-bold text-emerald-700">{statusLabel}</span>
             </div>
           </div>
         </div>
 
-        {/* Marathi Voice Audio Transcript Reference */}
+        {/* Order Text Reference */}
         {order?.transcribedText && (
           <div className="p-2.5 rounded border border-emerald-200 bg-emerald-50/60 text-xs mb-4">
             <span className="font-bold text-emerald-900 block text-[11px]">
-              मुळ व्हॉईस रेकॉर्डिंग संदर्भ (Voice Audio Transcript):
+              {P("मूळ ऑर्डर मजकूर", "Original Order Text")}:
             </span>
             <p className="italic text-slate-800 mt-0.5">
               &ldquo;{order.transcribedText}&rdquo;
@@ -538,48 +612,35 @@ export default function OrderDetailsPage() {
             <thead>
               <tr className="bg-slate-100 text-slate-900 border-b border-slate-300">
                 <th className="py-2 px-3 text-center border-r border-slate-300 w-12 font-bold">
-                  अ.क्र.
+                  {P("अ.क्र.", "Sr.")}
                 </th>
                 <th className="py-2 px-3 text-left border-r border-slate-300 font-bold">
-                  साहित्याचे नाव (Item Description)
+                  {P("साहित्याचे नाव", "Item Description")}
                 </th>
                 <th className="py-2 px-3 text-center border-r border-slate-300 w-28 font-bold">
-                  प्रमाण (Quantity)
+                  {P("प्रमाण", "Quantity")}
                 </th>
                 <th className="py-2 px-3 text-center border-r border-slate-300 w-28 font-bold">
-                  एकक (Unit)
+                  {P("एकक", "Unit")}
                 </th>
                 <th className="py-2 px-3 text-center w-28 font-bold">
-                  गोडावून तपासणी (Check)
+                  {P("गोडाऊन तपासणी", "Check")}
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {order?.items.map((it, idx) => {
-                const nameMatch = it.name.match(/^(.*?)\s*\((.*?)\)$/);
-                const unitMatch = it.unit.match(/^(.*?)\s*\((.*?)\)$/);
-
+                const { name, unit } = printedItem(it, printLang);
                 return (
                   <tr key={idx} className="hover:bg-slate-50/50">
                     <td className="py-2 px-3 text-center font-bold text-slate-600 border-r border-slate-200">
                       {idx + 1}
                     </td>
-                    <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-200">
-                      {nameMatch ? (
-                        <span>
-                          {nameMatch[1]}{" "}
-                          <span className="text-slate-500 font-normal">({nameMatch[2]})</span>
-                        </span>
-                      ) : (
-                        it.name
-                      )}
-                    </td>
+                    <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-200">{name}</td>
                     <td className="py-2 px-3 text-center font-black text-slate-900 border-r border-slate-200 text-sm">
                       {it.quantity}
                     </td>
-                    <td className="py-2 px-3 text-center font-semibold text-slate-700 border-r border-slate-200">
-                      {unitMatch ? `${unitMatch[1]} (${unitMatch[2]})` : it.unit}
-                    </td>
+                    <td className="py-2 px-3 text-center font-semibold text-slate-700 border-r border-slate-200">{unit}</td>
                     <td className="py-2 px-3 text-center">
                       <div className="w-4 h-4 border border-slate-400 rounded-xs mx-auto"></div>
                     </td>
@@ -590,13 +651,13 @@ export default function OrderDetailsPage() {
             <tfoot>
               <tr className="bg-slate-100 font-bold border-t-2 border-slate-300">
                 <td colSpan={2} className="py-2 px-3 text-right border-r border-slate-300">
-                  एकूण वस्तू संख्या (Total Items): {order?.items.length || 0}
+                  {P("एकूण वस्तू संख्या", "Total Items")}: {order?.items.length || 0}
                 </td>
                 <td className="py-2 px-3 text-center border-r border-slate-300 text-sm font-black">
                   {totalQuantity}
                 </td>
                 <td colSpan={2} className="py-2 px-3 text-slate-500 text-[11px]">
-                  (एकूण नग/किलो/लिटर प्रमाण)
+                  {P("(एकूण नग/किलो/लिटर प्रमाण)", "(Total quantity)")}
                 </td>
               </tr>
             </tfoot>
@@ -606,7 +667,10 @@ export default function OrderDetailsPage() {
         {/* Footer Note */}
         <div className="mt-8 pt-3 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-400">
           <span>
-            * ही संगणकीय प्रणालीद्वारे तयार केलेली अधिकृत ऑर्डर पावती आहे.
+            {P(
+              "* ही संगणकीय प्रणालीद्वारे तयार केलेली अधिकृत ऑर्डर पावती आहे.",
+              "* This is a computer-generated order receipt.",
+            )}
           </span>
           <span>
             Jain Distributor, Pandharpur • Technology Partner: Inveon Technologies

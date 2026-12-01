@@ -77,6 +77,12 @@ function OrderSuccessContent() {
         <div className="p-3 rounded-2xl bg-slate-50 text-xs text-slate-600 font-medium italic border border-slate-100">
           &ldquo;{currentOrder?.transcribedText}&rdquo;
         </div>
+
+        <p className="text-[11px] text-amber-700 font-semibold">
+          {language === "mr"
+            ? "दुकानदाराला आणखी वस्तू हव्या असल्यास, ३० मिनिटांच्या आत “आजच्या ऑर्डर्स” मधून ही ऑर्डर बदलता येईल."
+            : "If the shopkeeper wants more items, you can edit this order from Today's Orders within 30 minutes."}
+        </p>
       </div>
 
       {/* Action Buttons */}
