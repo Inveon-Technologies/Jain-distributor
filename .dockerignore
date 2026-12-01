@@ -6,9 +6,12 @@ out
 coverage
 backend
 docs
+tests
 *.md
 !README.md
 .env*
 docker-compose*.yml
 Dockerfile
 deploy
+*.pem
+*.key

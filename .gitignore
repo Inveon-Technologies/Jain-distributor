@@ -37,3 +37,8 @@ next-env.d.ts
 
 # docker compose secrets
 .env
+
+# keys and certificates
+*.key
+*.crt
+*.p12

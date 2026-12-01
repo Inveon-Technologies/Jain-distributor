@@ -1,71 +1,76 @@
 name: Release
 
-# Push a tag like v1.0.0 (matching a "## [1.0.0]" section in CHANGELOG.md) to publish
-# versioned images to GHCR, create the GitHub Release and, if enabled, deploy.
+# Push a tag like v1.0.0 (matching a "## [1.0.0]" section in CHANGELOG.md) on a commit that already
+# passed CI/CD on main. The exact images CI tested (sha-<commit>) are promoted to 1.0.0, 1.0 and latest
+# (nothing is rebuilt), the GitHub Release is created and, if enabled, that version is deployed.
 on:
   push:
     tags: ["v*.*.*"]
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to (re)deploy, e.g. v1.0.0
+        description: Existing tag to (re)release, e.g. v1.0.0
         required: true
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 env:
   TAG: ${{ inputs.tag || github.ref_name }}
+  # Registry paths must be lowercase (the org name is not), so the prefix is spelled out.
+  IMAGE_PREFIX: ghcr.io/inveon-technologies/jain-distributor
 
 jobs:
   images:
-    name: Publish images
+    name: Promote tested images
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - name: api
-            context: backend
-          - name: web
-            context: .
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}
+          persist-credentials: false
+      - id: v
+        run: |
+          [[ "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "::error::tag must look like v1.2.3"; exit 1; }
+          echo "version=${TAG#v}" >>"$GITHUB_OUTPUT"
+          echo "minor=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}" >>"$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository }}-${{ matrix.name }}
-          tags: |
-            type=semver,pattern={{version}},value=${{ env.TAG }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }}
-            type=raw,value=latest
-      - uses: docker/build-push-action@v6
-        with:
-          context: ${{ matrix.context }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL || 'https://jaindistributor.in/api/v1' }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: Retag sha-<commit> as the release version
+        run: |
+          for svc in api web; do
+            src="$IMAGE_PREFIX-$svc:sha-${{ steps.v.outputs.sha }}"
+            if ! docker buildx imagetools inspect "$src" >/dev/null 2>&1; then
+              echo "::error::$src does not exist. Tag a commit that passed CI/CD on main."
+              exit 1
+            fi
+            docker buildx imagetools create "$src" \
+              -t "$IMAGE_PREFIX-$svc:${{ steps.v.outputs.version }}" \
+              -t "$IMAGE_PREFIX-$svc:${{ steps.v.outputs.minor }}" \
+              -t "$IMAGE_PREFIX-$svc:latest"
+          done
 
   github-release:
     name: GitHub Release
     needs: images
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG }}
+          persist-credentials: false
       - name: Extract release notes from CHANGELOG.md
         run: |
           version="${TAG#v}"
@@ -85,56 +90,14 @@ jobs:
           body_path: release-notes.md
 
   deploy:
-    name: Deploy to server
+    name: Deploy release
     needs: images
-    # Opt in by setting the repository variable DEPLOY_ENABLED=true and the DEPLOY_* secrets
-    # (see deploy/README.md).
     if: vars.DEPLOY_ENABLED == 'true'
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
-      - name: Copy compose, Caddy and backup files
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.DEPLOY_HOST }}
-          username: ${{ secrets.DEPLOY_USER }}
-          key: ${{ secrets.DEPLOY_SSH_KEY }}
-          port: ${{ secrets.DEPLOY_PORT || 22 }}
-          source: deploy/docker-compose.prod.yml,deploy/caddy/Caddyfile,deploy/backup-db.sh
-          target: ${{ secrets.DEPLOY_PATH || '/opt/jain-distributor' }}
-          strip_components: 1
-      - name: Pull and restart
-        uses: appleboy/ssh-action@v1.2.0
-        env:
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE_PREFIX: ghcr.io/${{ github.repository }}
-        with:
-          host: ${{ secrets.DEPLOY_HOST }}
-          username: ${{ secrets.DEPLOY_USER }}
-          key: ${{ secrets.DEPLOY_SSH_KEY }}
-          port: ${{ secrets.DEPLOY_PORT || 22 }}
-          envs: GHCR_USER,GHCR_TOKEN,IMAGE_PREFIX,TAG
-          script: |
-            set -e
-            cd "${{ secrets.DEPLOY_PATH || '/opt/jain-distributor' }}"
-            chmod 750 backup-db.sh
-            prefix=$(echo "$IMAGE_PREFIX" | tr '[:upper:]' '[:lower:]')
-            version="${TAG#v}"
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-            export API_IMAGE="$prefix-api:$version" WEB_IMAGE="$prefix-web:$version"
-            docker compose -f docker-compose.prod.yml pull
-            docker compose -f docker-compose.prod.yml up -d --remove-orphans
-            # Pick up Caddyfile changes without dropping connections.
-            docker compose -f docker-compose.prod.yml exec -T caddy caddy reload --config /etc/caddy/Caddyfile
-            docker image prune -f
-            for i in $(seq 1 30); do
-              if curl -fsS http://127.0.0.1:4000/health/ready >/dev/null; then echo "API healthy"; exit 0; fi
-              sleep 2
-            done
-            echo "API did not become healthy" >&2
-            docker compose -f docker-compose.prod.yml logs --tail=100 api
-            exit 1
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      tag: ${{ needs.images.outputs.version }}
+    secrets: inherit
