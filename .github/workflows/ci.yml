@@ -20,7 +20,8 @@ permissions:
   contents: read
 
 env:
-  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/jain-distributor
+  # Registry paths must be lowercase (the org name is not), so the prefix is spelled out.
+  IMAGE_PREFIX: ghcr.io/inveon-technologies/jain-distributor
   SECURITY_STRICT: ${{ vars.SECURITY_STRICT }}
 
 jobs:
