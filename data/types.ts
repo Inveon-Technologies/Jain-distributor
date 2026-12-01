@@ -92,4 +92,6 @@ export interface Order {
   /** Formatted for display (en-IN). */
   createdAt: string;
   createdAtIso: string;
+  /** ISO time after which the salesperson can no longer edit the order (30 min after confirming). */
+  editableUntil?: string;
 }

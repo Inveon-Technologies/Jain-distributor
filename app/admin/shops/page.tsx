@@ -6,16 +6,19 @@ import { translations } from "@/data/translations";
 import { formatBilingual, autoBilingualName } from "@/utils/transliterate";
 import { BilingualName } from "@/components/common/BilingualName";
 import { Shop } from "@/data/types";
-import { Store, MapPin, Phone, Search, Trash2, Pencil, X, Check } from "lucide-react";
+import { Store, MapPin, Phone, Search, Trash2, Pencil, X, Check, Plus } from "lucide-react";
 
 export default function AdminShopsPage() {
-  const { language, shops, villages, updateShop, deleteShop } = useApp();
+  const { language, shops, villages, addShop, updateShop, deleteShop } = useApp();
   const t = translations[language];
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedVillageId, setSelectedVillageId] = useState("ALL");
   const [shopToDelete, setShopToDelete] = useState<Shop | null>(null);
   const [shopToEdit, setShopToEdit] = useState<Shop | null>(null);
+  /** The add form shares the edit modal; only admins can add shops. */
+  const [isAdding, setIsAdding] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   const [editShopName, setEditShopName] = useState("");
   const [editOwnerName, setEditOwnerName] = useState("");
@@ -32,13 +35,54 @@ export default function AdminShopsPage() {
     setEditAddress(language === "en" ? (s.addressEn || s.address) : (s.address || s.addressEn));
   };
 
-  const handleEditSubmit = (e: React.FormEvent) => {
+  const openAddModal = () => {
+    setIsAdding(true);
+    setShopToEdit(null);
+    setEditShopName("");
+    setEditOwnerName("");
+    setEditMobile("");
+    setEditVillageId(selectedVillageId !== "ALL" ? selectedVillageId : villages[0]?.id ?? "");
+    setEditAddress("");
+  };
+
+  const closeModal = () => {
+    setShopToEdit(null);
+    setIsAdding(false);
+  };
+
+  const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!shopToEdit || !editShopName.trim() || !editOwnerName.trim()) return;
+    if (!editShopName.trim()) return;
 
     const shopPair = autoBilingualName(editShopName);
-    const ownerPair = autoBilingualName(editOwnerName);
-    const addressPair = autoBilingualName(editAddress);
+    const ownerPair = editOwnerName.trim() ? autoBilingualName(editOwnerName) : { mr: "", en: "" };
+    const addressPair = editAddress.trim() ? autoBilingualName(editAddress) : { mr: "", en: "" };
+
+    if (isAdding) {
+      if (!editVillageId || saving) return;
+      setSaving(true);
+      try {
+        await addShop({
+          name: shopPair.mr,
+          nameEn: shopPair.en,
+          owner: ownerPair.mr,
+          ownerEn: ownerPair.en,
+          mobile: editMobile.trim(),
+          address: addressPair.mr,
+          addressEn: addressPair.en,
+          villageId: editVillageId,
+          outstandingBalance: 0,
+        });
+        closeModal();
+      } catch {
+        // addShop reports the error; keep the form open so nothing typed is lost.
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    if (!shopToEdit || !editOwnerName.trim()) return;
 
     updateShop(shopToEdit.id, {
       name: shopPair.mr,
@@ -80,9 +124,19 @@ export default function AdminShopsPage() {
           </p>
         </div>
 
-        <span className="px-3.5 py-1.5 rounded-full bg-white text-brand-primary border border-slate-200 text-xs font-bold self-start sm:self-auto shadow-xs">
-          {shops.length} {t.totalStoresCount}
-        </span>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <span className="px-3.5 py-1.5 rounded-full bg-white text-brand-primary border border-slate-200 text-xs font-bold shadow-xs">
+            {shops.length} {t.totalStoresCount}
+          </span>
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="px-4 py-2 rounded-xl bg-brand-primary hover:bg-brand-deep text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{t.addNewShop}</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter and Search Bar */}
@@ -195,27 +249,27 @@ export default function AdminShopsPage() {
         })}
       </div>
 
-      {/* Edit Shop Modal */}
-      {shopToEdit && (
+      {/* Add / Edit Shop Modal */}
+      {(shopToEdit || isAdding) && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl p-6 sm:p-7 max-w-md w-full shadow-2xl border border-slate-100 space-y-6">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-emerald-50 text-brand-primary flex items-center justify-center shrink-0">
-                  <Pencil className="w-5 h-5" />
+                  {isAdding ? <Plus className="w-5 h-5" /> : <Pencil className="w-5 h-5" />}
                 </div>
                 <div>
                   <h3 className="text-lg font-extrabold text-slate-900">
-                    {t.editShop}
+                    {isAdding ? t.newShopTitle : t.editShop}
                   </h3>
                   <span className="text-xs text-slate-500 font-medium">
-                    {t.editModalTitle}
+                    {isAdding ? t.newShopSubtitle : t.editModalTitle}
                   </span>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setShopToEdit(null)}
+                onClick={closeModal}
                 className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition cursor-pointer"
               >
                 <X className="w-4 h-4" />
@@ -245,7 +299,7 @@ export default function AdminShopsPage() {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                  {t.ownerNameLabel} *
+                  {t.ownerNameLabel}{isAdding ? "" : " *"}
                 </label>
                 <input
                   type="text"
@@ -253,7 +307,7 @@ export default function AdminShopsPage() {
                   onChange={(e) => setEditOwnerName(e.target.value)}
                   placeholder="e.g. Varsha Patil, Kedar"
                   className="w-full px-4 py-2.5 rounded-2xl bg-white border border-slate-200 text-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-primary/30"
-                  required
+                  required={!isAdding}
                 />
               </div>
 
@@ -304,17 +358,18 @@ export default function AdminShopsPage() {
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShopToEdit(null)}
+                  onClick={closeModal}
                   className="flex-1 py-2.5 px-4 rounded-xl border border-slate-200 text-slate-600 font-bold text-xs hover:bg-slate-50 cursor-pointer"
                 >
                   {t.cancel}
                 </button>
                 <button
                   type="submit"
+                  disabled={saving}
                   className="flex-1 py-2.5 px-4 rounded-xl bg-brand-primary hover:bg-brand-deep text-white font-bold text-xs shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Check className="w-4 h-4" />
-                  <span>{t.saveChanges}</span>
+                  <span>{isAdding ? (language === "mr" ? "दुकान जोडा" : "Add Shop") : t.saveChanges}</span>
                 </button>
               </div>
             </form>

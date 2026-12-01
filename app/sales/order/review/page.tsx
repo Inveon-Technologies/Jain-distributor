@@ -3,10 +3,11 @@
 import React, { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useApp } from "@/context/AppContext";
+import { QuantityStepper } from "@/components/common/QuantityStepper";
 import { DataGate } from "@/components/common/DataGate";
-import { apiFetch, ApiError, ApiOrderItem, toOrderItem } from "@/lib/api";
+import { apiFetch, ApiError, ApiOrder, ApiOrderItem, toOrder, toOrderItem } from "@/lib/api";
 import { translations } from "@/data/translations";
-import { ItemSuggestion, OrderItem } from "@/data/types";
+import { ItemSuggestion, Order, OrderItem } from "@/data/types";
 import { BilingualName } from "@/components/common/BilingualName";
 import {
   CheckCircle2,
@@ -20,6 +21,8 @@ import {
   Package,
   Search,
   AlertTriangle,
+  Clock,
+  Lock,
 } from "lucide-react";
 
 type ReviewItem = OrderItem & { isNew?: boolean; suggestions?: ItemSuggestion[]; unitCode?: string };
@@ -164,10 +167,17 @@ function ItemMatch({
 function OrderReviewContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { language, shops, villages, selectedShop, createOrder } = useApp();
+  const { language, shops, villages, selectedShop, createOrder, updateOrder } = useApp();
   const t = translations[language];
+  const mr = language === "mr";
 
-  const shopParam = searchParams.get("shop");
+  /** Set when the salesperson is changing an order they already confirmed (allowed for 30 minutes). */
+  const editId = searchParams.get("edit");
+  const [editOrder, setEditOrder] = useState<Order | null>(null);
+  const [editLoadError, setEditLoadError] = useState("");
+  const [now, setNow] = useState(() => Date.now());
+
+  const shopParam = editOrder?.shopId ?? searchParams.get("shop");
   const currentShop = shops.find((s) => s.id === shopParam) || selectedShop || shops[0];
   const currentVillage = villages.find((v) => v.id === currentShop.villageId) || villages[0];
 
@@ -202,7 +212,32 @@ function OrderReviewContent() {
     }
   };
 
+  // Edit mode: load the confirmed order and keep the remaining edit time up to date.
   useEffect(() => {
+    if (!editId) return;
+    let cancelled = false;
+    apiFetch<{ data: ApiOrder }>(`/orders/${editId}`)
+      .then(({ data }) => {
+        if (cancelled) return;
+        const order = toOrder(data);
+        setEditOrder(order);
+        setOrderText(order.transcribedText);
+        setItems(order.items.map((i) => ({ ...i })));
+      })
+      .catch((err) => !cancelled && setEditLoadError(err instanceof ApiError ? err.message : "Could not load the order"));
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [editId]);
+
+  const editableUntil = editOrder?.editableUntil ? new Date(editOrder.editableUntil).getTime() : 0;
+  const editLocked = !!editId && (!!editLoadError || (!!editOrder && (editOrder.status !== "CONFIRMED" || now > editableUntil)));
+  const minutesLeft = Math.max(0, Math.ceil((editableUntil - now) / 60_000));
+
+  useEffect(() => {
+    if (editId) return;
     const savedText = sessionStorage.getItem("current_order_text") || "";
     setOrderText(savedText);
 
@@ -238,12 +273,8 @@ function OrderReviewContent() {
     setIsEditingText(!isEditingText);
   };
 
-  const handleQuantityChange = (index: number, delta: number) => {
-    setItems((prev) =>
-      prev.map((item, i) =>
-        i === index ? { ...item, quantity: Math.max(1, item.quantity + delta) } : item
-      )
-    );
+  const handleSetQuantity = (index: number, quantity: number) => {
+    setItems((prev) => prev.map((item, i) => (i === index ? { ...item, quantity } : item)));
   };
 
   const handleRemoveItem = (index: number) => {
@@ -293,6 +324,19 @@ function OrderReviewContent() {
     }
     setIsSaving(true);
     setError("");
+    if (editId) {
+      try {
+        // Orders are built from picked items, so the order text is rebuilt from the edited lines
+        // (same format as the Record Order screen) to keep it matching what was ordered.
+        const text = finalItems.map((i) => `${i.name} ${i.quantity} ${i.unit}`).join("\n");
+        await updateOrder(editId, { transcribedText: text, items: finalItems });
+        router.push("/sales/orders/today");
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "Could not save the order");
+        setIsSaving(false);
+      }
+      return;
+    }
     try {
       const created = await createOrder({
         shopId: currentShop.id,
@@ -350,6 +394,37 @@ function OrderReviewContent() {
       </section>
 
       {/* Screen Title */}
+      {editId ? (
+        <div>
+          <div
+            className={`inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold mb-2 ${
+              editLocked ? "bg-red-50 text-red-600" : "bg-amber-50 text-amber-700"
+            }`}
+          >
+            {editLocked ? <Lock className="w-4 h-4" /> : <Clock className="w-4 h-4" />}
+            <span>
+              {editLocked
+                ? mr ? "ही ऑर्डर आता बदलता येणार नाही" : "This order is locked"
+                : editOrder
+                  ? mr ? `आणखी ${minutesLeft} मिनिटे बदलता येईल` : `Editable for ${minutesLeft} more min`
+                  : mr ? "लोड होत आहे..." : "Loading..."}
+            </span>
+          </div>
+          <h1 className="text-2xl sm:text-3xl font-extrabold text-brand-dark tracking-tight">
+            {mr ? "ऑर्डर बदला" : "Edit Order"} {editOrder && <span className="font-mono text-lg text-slate-500">{editOrder.displayId}</span>}
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1">
+            {editLocked
+              ? editLoadError ||
+                (mr
+                  ? "ऑर्डर निश्चित केल्यानंतर ३० मिनिटांतच बदल करता येतो. बदल हवा असल्यास अ‍ॅडमिनशी संपर्क साधा."
+                  : "Orders can only be changed within 30 minutes of confirming. Contact the admin for changes.")
+              : mr
+                ? "वस्तू जोडा, प्रमाण बदला किंवा काढा आणि सेव्ह करा."
+                : "Add items, change quantities or remove items, then save."}
+          </p>
+        </div>
+      ) : (
       <div>
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-50 text-brand-primary text-xs font-bold mb-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -362,6 +437,7 @@ function OrderReviewContent() {
           {t.reviewSubtitle}
         </p>
       </div>
+      )}
 
       {/* Spoken Text Card with Edit Button */}
       <section className="bg-white rounded-3xl p-5 border border-slate-200/80 shadow-xs space-y-3">
@@ -497,25 +573,11 @@ function OrderReviewContent() {
 
               {/* Quantity Counter */}
               <div className="flex items-center gap-2 shrink-0">
-                <div className="flex items-center bg-slate-100 rounded-xl p-1 border border-slate-200/80">
-                  <button
-                    type="button"
-                    onClick={() => handleQuantityChange(idx, -1)}
-                    className="w-7 h-7 rounded-lg bg-white text-slate-700 font-bold hover:bg-slate-200 flex items-center justify-center transition"
-                  >
-                    -
-                  </button>
-                  <span className="w-10 text-center font-black text-sm text-slate-900">
-                    {item.quantity}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleQuantityChange(idx, 1)}
-                    className="w-7 h-7 rounded-lg bg-brand-primary text-white font-bold hover:bg-brand-deep flex items-center justify-center transition"
-                  >
-                    +
-                  </button>
-                </div>
+                <QuantityStepper
+                  value={item.quantity}
+                  onChange={(q) => handleSetQuantity(idx, q)}
+                  label={item.name}
+                />
 
                 <button
                   type="button"
@@ -537,6 +599,15 @@ function OrderReviewContent() {
 
       {/* Action Buttons */}
       <div className="pt-2 flex flex-col sm:flex-row gap-3">
+        {editId ? (
+          <button
+            type="button"
+            onClick={() => router.push("/sales/orders/today")}
+            className="flex-1 py-3.5 px-4 rounded-2xl border-2 border-slate-300 text-slate-600 hover:bg-slate-50 font-bold text-sm sm:text-base flex items-center justify-center gap-2 transition"
+          >
+            <span>{mr ? "मागे जा" : "Go Back"}</span>
+          </button>
+        ) : (
         <button
           type="button"
           onClick={() => router.push(`/sales/order/record?shop=${currentShop.id}`)}
@@ -545,15 +616,16 @@ function OrderReviewContent() {
           <RefreshCw className="w-4 h-4" />
           <span>{t.reRecord}</span>
         </button>
+        )}
 
         <button
           type="button"
           onClick={handleSaveOrder}
-          disabled={isSaving || isParsing}
+          disabled={isSaving || isParsing || editLocked || (!!editId && !editOrder)}
           className="disabled:opacity-60 flex-2 py-3.5 px-6 rounded-2xl bg-brand-primary hover:bg-brand-deep text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-lg shadow-brand-primary/25 active:scale-[0.99] transition"
         >
           <Check className="w-5 h-5" />
-          <span>{t.saveOrder}</span>
+          <span>{editId ? (mr ? "बदल सेव्ह करा" : "Save Changes") : t.saveOrder}</span>
         </button>
       </div>
     </div>

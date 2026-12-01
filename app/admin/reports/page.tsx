@@ -14,6 +14,7 @@ import {
   RefreshCw,
   ShoppingBag,
   Layers,
+  Printer,
 } from "lucide-react";
 
 type PeriodType = "day" | "week" | "month" | "all";
@@ -130,7 +131,8 @@ export default function ReportsPage() {
   ];
 
   return (
-    <div className="space-y-6">
+    <>
+    <div className="space-y-6 print:hidden">
       {/* Header and Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 sm:p-6 rounded-3xl border border-slate-200/80 shadow-xs">
         <div>
@@ -157,6 +159,15 @@ export default function ReportsPage() {
             className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 transition cursor-pointer"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            disabled={loading || !report}
+            className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs sm:text-sm font-bold flex items-center gap-2 shadow-2xs transition cursor-pointer disabled:opacity-60"
+          >
+            <Printer className="w-4 h-4 text-slate-500" />
+            <span>{mr ? "प्रिंट काढा" : "Print"}</span>
           </button>
           <button
             type="button"
@@ -484,6 +495,154 @@ export default function ReportsPage() {
           </div>
         )}
       </section>
+    </div>
+
+    {report && <ReportPrint report={report} mr={mr} />}
+    </>
+  );
+}
+
+/**
+ * Print-only version of the report: summary plus all three tables (salespersons, items, villages),
+ * whichever tab is open on screen. Printed in the app's current language.
+ */
+function ReportPrint({ report, mr }: { report: ReportData; mr: boolean }) {
+  const L = (m: string, e: string) => (mr ? m : e);
+  const name = (m: string | null | undefined, e: string | null | undefined) => (mr ? m || e : e || m) ?? "";
+  const th = "py-1.5 px-2 border border-slate-300 font-bold text-left";
+  const td = "py-1.5 px-2 border border-slate-300";
+  const num = `${td} text-center`;
+
+  return (
+    <div className="hidden print:block font-sans text-slate-900 bg-white text-xs">
+      <style
+        dangerouslySetInnerHTML={{
+          __html: `@media print { @page { size: A4 portrait; margin: 10mm 12mm; } body { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; background: #fff !important; } }`,
+        }}
+      />
+      <div className="flex items-center justify-between border-b-2 border-slate-800 pb-3 mb-4">
+        <div className="flex items-center gap-3">
+          <img src="/images/logo-cropped.png" alt="Jain Distributor" className="h-12 w-auto object-contain" />
+          <div>
+            <h1 className="text-xl font-black leading-none">{L("जैन डिस्ट्रीब्युटर", "JAIN DISTRIBUTOR")}</h1>
+            <span className="text-sm font-bold text-slate-700">{L("विक्री व साहित्य अहवाल", "Sales & Items Report")}</span>
+          </div>
+        </div>
+        <div className="text-right text-[11px] text-slate-600">
+          <div className="font-bold text-slate-900">{report.label}</div>
+          {report.period !== "all" && (
+            <div>
+              {new Date(report.range.start).toLocaleDateString("en-IN")} –{" "}
+              {new Date(new Date(report.range.end).getTime() - 1).toLocaleDateString("en-IN")}
+            </div>
+          )}
+          <div>
+            {L("छापले", "Printed")}: {new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+          </div>
+        </div>
+      </div>
+
+      <table className="w-full border-collapse mb-5">
+        <tbody>
+          <tr>
+            <td className={td}>{L("एकूण ऑर्डर्स", "Total Orders")}: <strong>{report.summary.totalOrders}</strong></td>
+            <td className={td}>{L("एकूण नग", "Total Units")}: <strong>{report.summary.totalQuantity}</strong></td>
+            <td className={td}>{L("सक्रिय विक्रेते", "Active Reps")}: <strong>{report.summary.activeSalespersons}</strong></td>
+            <td className={td}>{L("गावे", "Villages")}: <strong>{report.summary.activeVillages}</strong></td>
+            <td className={td}>{L("दुकाने", "Shops")}: <strong>{report.summary.activeShops}</strong></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h2 className="text-sm font-black mb-1.5">{L("विक्रेता कामगिरी", "Salespersons")}</h2>
+      <table className="w-full border-collapse mb-5">
+        <thead className="bg-slate-100">
+          <tr>
+            <th className={`${th} w-8 text-center`}>#</th>
+            <th className={th}>{L("विक्रेता", "Salesperson")}</th>
+            <th className={th}>{L("मोबाईल", "Mobile")}</th>
+            <th className={`${th} text-center`}>{L("ऑर्डर्स", "Orders")}</th>
+            <th className={`${th} text-center`}>{L("एकूण नग", "Total Units")}</th>
+            <th className={`${th} text-center`}>{L("दुकाने", "Shops")}</th>
+            <th className={`${th} text-center`}>{L("गावे", "Villages")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {report.salespersons.map((sp, i) => (
+            <tr key={sp.salespersonId} className="break-inside-avoid">
+              <td className={num}>{i + 1}</td>
+              <td className={`${td} font-bold`}>{name(sp.name, sp.nameEn)}</td>
+              <td className={td}>{sp.mobile || "-"}</td>
+              <td className={num}>{sp.orderCount}</td>
+              <td className={num}>{sp.totalQuantity}</td>
+              <td className={num}>{sp.uniqueShops}</td>
+              <td className={num}>{sp.uniqueVillages}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <h2 className="text-sm font-black mb-1.5">{L("साहित्य मागणी यादी", "Ordered Items")}</h2>
+      {report.items.length ? (
+        <table className="w-full border-collapse mb-5">
+          <thead className="bg-slate-100">
+            <tr>
+              <th className={`${th} w-8 text-center`}>#</th>
+              <th className={th}>{L("साहित्याचे नाव", "Item")}</th>
+              <th className={th}>{L("एकक", "Unit")}</th>
+              <th className={`${th} text-center`}>{L("एकूण प्रमाण", "Total Quantity")}</th>
+              <th className={`${th} text-center`}>{L("ऑर्डर्स", "Orders")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.items.map((item, i) => (
+              <tr key={`${item.itemKey}-${i}`} className="break-inside-avoid">
+                <td className={num}>{i + 1}</td>
+                <td className={`${td} font-bold`}>{item.name}</td>
+                <td className={td}>{item.unit || "-"}</td>
+                <td className={num}>{item.totalQuantity}</td>
+                <td className={num}>{item.orderCount}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="mb-5 text-slate-500">{L("या कालावधीत कोणतेही साहित्य नोंदवले गेले नाही.", "No items ordered in this period.")}</p>
+      )}
+
+      <h2 className="text-sm font-black mb-1.5">{L("शहरे / गावे", "Cities / Villages")}</h2>
+      {report.villages.length ? (
+        <table className="w-full border-collapse mb-5">
+          <thead className="bg-slate-100">
+            <tr>
+              <th className={`${th} w-8 text-center`}>#</th>
+              <th className={th}>{L("शहर / गाव", "City / Village")}</th>
+              <th className={th}>{L("तालुका / जिल्हा", "Taluka / District")}</th>
+              <th className={`${th} text-center`}>{L("ऑर्डर्स", "Orders")}</th>
+              <th className={`${th} text-center`}>{L("एकूण नग", "Total Units")}</th>
+              <th className={`${th} text-center`}>{L("दुकाने", "Shops")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {report.villages.map((vg, i) => (
+              <tr key={vg.villageId} className="break-inside-avoid">
+                <td className={num}>{i + 1}</td>
+                <td className={`${td} font-bold`}>{name(vg.villageName, vg.villageNameEn)}</td>
+                <td className={td}>{[vg.taluka, vg.district].filter(Boolean).join(", ") || "-"}</td>
+                <td className={num}>{vg.orderCount}</td>
+                <td className={num}>{vg.totalQuantity}</td>
+                <td className={num}>{vg.uniqueShops}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="mb-5 text-slate-500">{L("या कालावधीत शहरांची कोणतीही नोंद नाही.", "No city or village orders in this period.")}</p>
+      )}
+
+      <div className="pt-2 border-t border-slate-200 text-[10px] text-slate-400">
+        Jain Distributor, Pandharpur • Technology Partner: Inveon Technologies
+      </div>
     </div>
   );
 }

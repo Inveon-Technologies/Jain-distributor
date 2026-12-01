@@ -247,6 +247,7 @@ export interface ApiOrder {
   items: ApiOrderItem[];
   status: Order["status"];
   createdAt: string;
+  editableUntil?: string;
 }
 
 export function toOrder(o: ApiOrder): Order {
@@ -261,6 +262,7 @@ export function toOrder(o: ApiOrder): Order {
     status: o.status,
     createdAt: formatDateTime(o.createdAt),
     createdAtIso: o.createdAt,
+    editableUntil: o.editableUntil,
   };
 }
 

@@ -73,13 +73,12 @@ shopsRouter.get("/:id", async (req, res) => {
   res.json({ data: await getShop(id) });
 });
 
-/** Both roles: salespersons add new shops from the field ("नवीन दुकान जोडा"). */
-shopsRouter.post("/", async (req, res) => {
+/** Admins only: new shops are added from the admin Shops page. */
+shopsRouter.post("/", requireAdmin, async (req, res) => {
   const b = parse(createBody, req.body);
   const user = currentUser(req);
   await assertVillageActive(b.villageId);
-  // Only admins can set the credit balance.
-  const balance = user.role === "ADMIN" ? (b.outstandingBalance ?? 0) : 0;
+  const balance = b.outstandingBalance ?? 0;
   const { rows } = await pool.query<{ id: string }>(
     `INSERT INTO shops (name, name_en, owner_name, owner_name_en, mobile, address, address_en, village_id,
                         outstanding_balance, created_by)

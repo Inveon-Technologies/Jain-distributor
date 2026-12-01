@@ -233,10 +233,12 @@ describe("salespersons", () => {
 });
 
 describe("shops", () => {
-  it("salesperson adds a new shop from the field", async () => {
+  it("only admins add new shops", async () => {
+    const denied = await api().post("/api/v1/shops").set(auth(sales)).send({ name: "X", villageId: sangola });
+    expect(denied.status).toBe(403);
     const res = await api()
       .post("/api/v1/shops")
-      .set(auth(sales))
+      .set(auth(admin))
       .send({
         name: "साई किराणा स्टोअर्स",
         nameEn: "Sai Kirana Stores",
@@ -246,8 +248,7 @@ describe("shops", () => {
         outstandingBalance: 999,
       });
     expect(res.status).toBe(201);
-    // Only admins may set credit balances.
-    expect(res.body.data).toMatchObject({ villageEnglishName: "Sangola", outstandingBalance: 0 });
+    expect(res.body.data).toMatchObject({ villageEnglishName: "Sangola", outstandingBalance: 999 });
     shopId = res.body.data.id;
   });
 
@@ -522,7 +523,7 @@ describe("orders, visits and dashboard", () => {
       await api().post("/api/v1/villages").set(auth(admin)).send({ marathiName: "चाचणी", englishName: "Consistency" })
     ).body.data.id as string;
     const shop = (
-      await api().post("/api/v1/shops").set(auth(a.token)).send({ name: "चाचणी दुकान", villageId: village })
+      await api().post("/api/v1/shops").set(auth(admin)).send({ name: "चाचणी दुकान", villageId: village })
     ).body.data.id as string;
     const place = (token: string) =>
       api().post("/api/v1/orders").set(auth(token)).send({ shopId: shop, transcribedText: "पार्ले जी", items: [item] });
@@ -570,6 +571,44 @@ describe("orders, visits and dashboard", () => {
     expect(item.body.data.aliases).toContain("बाळू साबण");
     const again = await api().get("/api/v1/items/suggest").set(auth(sales)).query({ q: "बाळू साबण" });
     expect(again.body.data[0].id).toBe(target.id);
+  });
+
+  it("salesperson edits their own confirmed order only within 30 minutes", async () => {
+    const created = await api()
+      .post("/api/v1/orders")
+      .set(auth(sales))
+      .send({ shopId, transcribedText: "बारा किलो रवा", items: [{ name: "रवा", quantity: 12, unit: "किलो (kg)" }] });
+    const id = created.body.data.id;
+    const until = new Date(created.body.data.editableUntil).getTime() - new Date(created.body.data.createdAt).getTime();
+    expect(until).toBe(30 * 60 * 1000);
+
+    const items = [{ name: "रवा", quantity: 14, unit: "किलो (kg)" }, { name: "साखर", quantity: 2, unit: "किलो (kg)" }];
+    const edited = await api().patch(`/api/v1/orders/${id}`).set(auth(sales)).send({ items });
+    expect(edited.status).toBe(200);
+    expect(edited.body.data.items).toEqual(items);
+    // Not someone else's order, and never the status.
+    expect((await api().patch(`/api/v1/orders/${id}`).set(auth(otherSales)).send({ items })).status).toBe(403);
+    expect((await api().patch(`/api/v1/orders/${id}`).set(auth(sales)).send({ status: "DELIVERED" })).status).toBe(403);
+
+    // 31 minutes later the order is locked.
+    await pool.query("UPDATE orders SET created_at = now() - interval '31 minutes' WHERE id = $1", [id]);
+    const late = await api().patch(`/api/v1/orders/${id}`).set(auth(sales)).send({ items });
+    expect(late.status).toBe(403);
+    expect(late.body.error.code).toBe("ORDER_LOCKED");
+    // Admins can still correct it.
+    expect((await api().patch(`/api/v1/orders/${id}`).set(auth(admin)).send({ notes: "ok" })).status).toBe(200);
+
+    // A delivered order is locked for the salesperson even inside the window.
+    await pool.query("UPDATE orders SET created_at = now(), status = 'DELIVERED' WHERE id = $1", [id]);
+    expect((await api().patch(`/api/v1/orders/${id}`).set(auth(sales)).send({ items })).status).toBe(403);
+
+    // Only admins delete; the order is moved out of every list and kept in deleted_orders.
+    expect((await api().delete(`/api/v1/orders/${id}`).set(auth(sales))).status).toBe(403);
+    expect((await api().delete(`/api/v1/orders/${id}`).set(auth(admin))).status).toBe(204);
+    expect((await api().get(`/api/v1/orders/${id}`).set(auth(admin))).status).toBe(404);
+    const archived = await pool.query("SELECT order_number, deleted_by FROM deleted_orders WHERE id = $1", [id]);
+    expect(archived.rows).toHaveLength(1);
+    expect(archived.rows[0].deleted_by).toBeTruthy();
   });
 
   it("deleting a village hides it and its shops but keeps orders", async () => {

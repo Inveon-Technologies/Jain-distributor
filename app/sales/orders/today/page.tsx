@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/context/AppContext";
 import { translations } from "@/data/translations";
@@ -10,10 +10,12 @@ import {
   Store,
   MapPin,
   Clock,
-  CheckCircle2,
   Package,
   Plus,
+  Pencil,
+  Lock,
 } from "lucide-react";
+import { OrderStatusBadge } from "@/components/admin/OrderStatusBadge";
 
 export default function TodayOrdersPage() {
   const router = useRouter();
@@ -22,6 +24,14 @@ export default function TodayOrdersPage() {
 
   // Filter orders for current salesperson
   const userOrders = orders.filter((o) => o.salespersonId === currentUser?.id);
+  const mr = language === "mr";
+
+  // Re-render every 15 s so the Edit button disappears when the 30-minute window ends.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, []);
 
   return (
     <div className="space-y-6">
@@ -57,6 +67,9 @@ export default function TodayOrdersPage() {
           {userOrders.map((order) => {
             const shop = shops.find((s) => s.id === order.shopId);
             const village = villages.find((v) => v.id === order.villageId);
+            const editableUntil = order.editableUntil ? new Date(order.editableUntil).getTime() : 0;
+            const canEdit = order.status === "CONFIRMED" && now < editableUntil;
+            const minutesLeft = Math.max(0, Math.ceil((editableUntil - now) / 60_000));
 
             return (
               <div
@@ -95,10 +108,7 @@ export default function TodayOrdersPage() {
                     <span className="font-mono text-xs font-bold text-slate-400">
                       {order.displayId}
                     </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-brand-primary border border-emerald-200 text-xs font-bold flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" />
-                      <span>{t.confirmed}</span>
-                    </span>
+                    <OrderStatusBadge status={order.status} language={language} />
                   </div>
                 </div>
 
@@ -121,6 +131,30 @@ export default function TodayOrdersPage() {
                     </span>
                   ))}
                 </div>
+
+                {/* Edit within 30 minutes of confirming */}
+                {canEdit ? (
+                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-100">
+                    <span className="text-xs text-amber-700 font-semibold">
+                      {mr ? `आणखी ${minutesLeft} मिनिटे बदलता येईल` : `Editable for ${minutesLeft} more min`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => router.push(`/sales/order/review?edit=${order.id}`)}
+                      className="px-4 py-2 rounded-xl border-2 border-brand-primary text-brand-primary hover:bg-emerald-50 text-xs font-bold flex items-center gap-1.5 transition"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>{mr ? "ऑर्डर बदला" : "Edit Order"}</span>
+                    </button>
+                  </div>
+                ) : (
+                  order.status === "CONFIRMED" && (
+                    <div className="flex items-center gap-1.5 pt-3 border-t border-slate-100 text-[11px] text-slate-400 font-medium">
+                      <Lock className="w-3 h-3" />
+                      <span>{mr ? "३० मिनिटे झाल्याने ऑर्डर लॉक झाली" : "Locked: more than 30 minutes since confirming"}</span>
+                    </div>
+                  )
+                )}
               </div>
             );
           })}
