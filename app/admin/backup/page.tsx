@@ -2,7 +2,7 @@
 
 import React, { useState, useRef } from "react";
 import { useApp } from "@/context/AppContext";
-import { apiFetch, todayIST } from "@/lib/api";
+import { apiDownload, apiFetch, todayIST } from "@/lib/api";
 import {
   Database,
   Download,
@@ -57,23 +57,7 @@ export default function BackupRestorePage() {
   const downloadEndpoint = async (path: string, filename: string, setLoading: (v: boolean) => void) => {
     setLoading(true);
     try {
-      const token = typeof window !== "undefined" ? localStorage.getItem("jd_token") : null;
-      const baseUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1";
-      const res = await fetch(`${baseUrl}${path}`, {
-        headers: {
-          Authorization: token ? `Bearer ${token}` : "",
-        },
-      });
-      if (!res.ok) throw new Error("Export failed");
-      const blob = await res.blob();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(url);
+      await apiDownload(path, filename);
     } catch {
       alert(mr ? "फाइल डाउनलोड करताना त्रुटी आली." : "Could not download export file.");
     } finally {

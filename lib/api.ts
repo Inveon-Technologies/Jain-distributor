@@ -7,8 +7,12 @@ export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "/api/v1").repla
 export const TOKEN_KEY = "jd_token";
 
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, message: string) {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
     super(message);
+    this.status = status;
+    this.code = code;
   }
 }
 
