@@ -1,5 +1,10 @@
-name: CI
+name: CI/CD
 
+# Every pull request and every push to main runs the full pipeline:
+#   web + api tests ─┐
+#   security scans  ─┼─► build images ─► scan images ─► end-to-end test of the real production stack
+#                    │        (deploy.sh, Caddy, backups, restore, automatic and manual rollback)
+#                    └─► on main only: push the tested images to GHCR ─► deploy to production (EC2)
 on:
   push:
     branches: [main]
@@ -8,17 +13,25 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel a run on main half-way through a deploy.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
+env:
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/jain-distributor
+  SECURITY_STRICT: ${{ vars.SECURITY_STRICT }}
+
 jobs:
   web:
-    name: Web – lint, typecheck, build
+    name: Web – lint, typecheck, unit tests, build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -26,13 +39,16 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npx tsc --noEmit
+      - name: Unit tests
+        run: node --experimental-strip-types --no-warnings --test 'tests/web/*.test.mjs'
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: 1
 
   api:
-    name: API – lint, typecheck, test, build
+    name: API – lint, typecheck, tests, build
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: backend
@@ -54,6 +70,8 @@ jobs:
       TEST_DATABASE_URL: postgres://jain:jain@localhost:5432/jain_test
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -65,46 +83,142 @@ jobs:
       - run: npm test
       - run: npm run build
 
-  docker:
-    name: Docker images
-    needs: [web, api]
+  security:
+    name: Security – secrets, dependencies, scripts, Dockerfiles
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Secret scan (gitleaks, full history)
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.28.0 detect --source /repo --no-banner --redact --verbose
+      - name: Shell scripts (shellcheck)
+        run: docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck-alpine:v0.11.0 shellcheck -x deploy/*.sh deploy/jd-ssh-gate .github/scripts/*.sh
+      - name: Dockerfiles (hadolint)
+        run: |
+          for f in Dockerfile backend/Dockerfile; do
+            echo "::group::$f"
+            docker run --rm -i hadolint/hadolint:v2.14.0-alpine hadolint --ignore DL3018 - <"$f"
+            echo "::endgroup::"
+          done
+      - name: Production compose file is valid
+        run: |
+          cd deploy
+          DOMAIN=example.com ACME_EMAIL=a@example.com POSTGRES_PASSWORD=x JWT_SECRET=x ADMIN_EMAIL=a@example.com \
+          ADMIN_PASSWORD=x API_IMAGE=api WEB_IMAGE=web docker compose -f docker-compose.prod.yml config -q
+      - name: Caddyfile is valid
+        run: |
+          mkdir -p deploy/caddy/conf.d
+          docker run --rm -e DOMAIN=example.com -e ACME_EMAIL=a@example.com -v "$PWD/deploy/caddy:/etc/caddy:ro" \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Known advisories that need a major upgrade (Next 14 -> 16, zod 3 -> 4) are reported here and in the
+      # image scan below without failing the build. Set the repository variable SECURITY_STRICT=true to
+      # make high/critical findings blocking once those upgrades are done.
+      - name: Dependency audit (production dependencies)
+        run: |
+          status=0
+          for dir in . backend; do
+            echo "### npm audit: $dir" >>"$GITHUB_STEP_SUMMARY"
+            echo '```' >>"$GITHUB_STEP_SUMMARY"
+            (cd "$dir" && npm audit --omit=dev --audit-level=high) >>"$GITHUB_STEP_SUMMARY" 2>&1 || status=1
+            echo '```' >>"$GITHUB_STEP_SUMMARY"
+          done
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::npm audit found high or critical advisories, see the job summary"
+            [ "$SECURITY_STRICT" = "true" ] && exit 1
+          fi
+          exit 0
+
+  images:
+    name: Build, scan and end-to-end test images
+    needs: [web, api, security]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
-    strategy:
-      matrix:
-        include:
-          - name: api
-            context: backend
-          - name: web
-            context: .
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: tag
+        run: echo "tag=sha-${GITHUB_SHA}" >>"$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
-      - name: Log in to GHCR
+      - name: Build api image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          load: true
+          pull: true
+          tags: ${{ env.IMAGE_PREFIX }}-api:${{ steps.tag.outputs.tag }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Build web image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          pull: true
+          tags: ${{ env.IMAGE_PREFIX }}-web:${{ steps.tag.outputs.tag }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          # Empty = same-origin /api/v1, which works on the bare IP and on the domain.
+          build-args: NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+      - name: Vulnerability scan (Trivy)
+        run: |
+          status=0
+          for svc in api web; do
+            img="$IMAGE_PREFIX-$svc:${{ steps.tag.outputs.tag }}"
+            echo "### Trivy: $svc" >>"$GITHUB_STEP_SUMMARY"
+            echo '```' >>"$GITHUB_STEP_SUMMARY"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache/trivy" \
+              aquasec/trivy:0.67.2 image --quiet --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed \
+              --exit-code 1 --format table "$img" >>"$GITHUB_STEP_SUMMARY" 2>&1 || status=1
+            echo '```' >>"$GITHUB_STEP_SUMMARY"
+          done
+          if [ "$status" -ne 0 ]; then
+            echo "::warning::Trivy found fixable high/critical vulnerabilities, see the job summary"
+            [ "$SECURITY_STRICT" = "true" ] && exit 1
+          fi
+          exit 0
+
+      - name: End-to-end test of the production stack
+        run: bash .github/scripts/e2e-deploy.sh "$IMAGE_PREFIX" "${{ steps.tag.outputs.tag }}"
+
+      # Only images that passed every test above are published, and only from main.
+      - name: Push images to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository }}-${{ matrix.name }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=sha,format=short
-      - uses: docker/build-push-action@v6
-        with:
-          context: ${{ matrix.context }}
-          # Images are pushed for main only; pull requests just prove the image builds.
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          build-args: |
-            NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL || 'https://jaindistributor.in/api/v1' }}
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for svc in api web; do
+            docker tag "$IMAGE_PREFIX-$svc:${{ steps.tag.outputs.tag }}" "$IMAGE_PREFIX-$svc:main"
+            docker push "$IMAGE_PREFIX-$svc:${{ steps.tag.outputs.tag }}"
+            docker push "$IMAGE_PREFIX-$svc:main"
+          done
+          docker logout ghcr.io
+
+  deploy:
+    name: Deploy to production
+    needs: images
+    # Opt in with the repository variable DEPLOY_ENABLED=true (see deploy/README.md).
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      tag: ${{ needs.images.outputs.tag }}
+    secrets: inherit

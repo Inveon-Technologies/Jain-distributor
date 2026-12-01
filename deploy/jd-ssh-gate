@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# SSH forced command for the GitHub Actions deploy key (installed to /usr/local/bin by setup-server.sh).
+# authorized_keys pins the key to this script, so the key cannot open a shell, forward ports or run
+# anything except these commands:
+#   deploy <tag>   (bundle on stdin, see deploy.sh)
+#   rollback | status | backup
+set -euo pipefail
+
+APP_DIR="${JD_APP_DIR:-/opt/jain-distributor}"
+read -r -a args <<<"${SSH_ORIGINAL_COMMAND:-}"
+
+logger -t jd-ssh-gate "from=${SSH_CLIENT%% *} cmd=${args[*]:-<none>}" 2>/dev/null || true
+
+case "${args[0]:-}" in
+  deploy)
+    [ "${#args[@]}" -eq 2 ] || { echo "usage: deploy <tag>" >&2; exit 2; }
+    [[ "${args[1]}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "invalid tag" >&2; exit 2; }
+    exec "$APP_DIR/deploy.sh" deploy "${args[1]}"
+    ;;
+  rollback | status | backup)
+    [ "${#args[@]}" -eq 1 ] || { echo "usage: ${args[0]}" >&2; exit 2; }
+    exec "$APP_DIR/deploy.sh" "${args[0]}" </dev/null
+    ;;
+  *)
+    echo "This key only allows: deploy <tag> | rollback | status | backup" >&2
+    exit 2
+    ;;
+esac

@@ -1,30 +1,44 @@
-# Production stack on a single Linux server (VPS) using the images published by CI to GHCR.
-# Lives in $DEPLOY_PATH (default /opt/jain-distributor) next to caddy/Caddyfile and .env (see .env.production.example).
-# The release workflow copies this file, caddy/Caddyfile and backup-db.sh to the server and runs:
-#   docker compose -f docker-compose.prod.yml pull && docker compose -f docker-compose.prod.yml up -d
-# Only Caddy is reachable from outside (ports 80/443); it terminates HTTPS and routes to web and api.
+# Production stack on a single Linux server (EC2 / VPS).
+# Lives in $APP_DIR (default /opt/jain-distributor) next to caddy/, .env and deploy.sh.
+# Deploys are done by deploy.sh (called by GitHub Actions over SSH), which sets API_IMAGE / WEB_IMAGE
+# in .env, takes a database backup, restarts the stack, health-checks it and rolls back on failure.
+#
+# Security model:
+#  - Only Caddy publishes ports (80/443). The API is also bound to 127.0.0.1:4000 for health checks.
+#  - The database sits on an internal network with no route to the internet and no published port.
+#  - App containers run as non-root with a read-only filesystem, no Linux capabilities and
+#    no-new-privileges, and have memory / process limits so one runaway service cannot starve the box.
 name: jain-distributor
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
 
 services:
   db:
-    image: postgres:16-alpine
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
     restart: always
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-jain_distributor}
       POSTGRES_USER: ${POSTGRES_USER:-jain}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    networks: [backend]
+    shm_size: 256mb
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
+    mem_limit: ${DB_MEM_LIMIT:-768m}
+    pids_limit: 300
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
-    logging: &logging
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "5"
+    logging: *logging
 
   api:
     image: ${API_IMAGE:?Set API_IMAGE}
@@ -44,37 +58,85 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD}
       ADMIN_NAME: ${ADMIN_NAME:-प्रशासक}
       BUSINESS_TZ_OFFSET_MINUTES: ${BUSINESS_TZ_OFFSET_MINUTES:-330}
-    # Loopback only: used by the deploy health check, not reachable from the internet.
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    networks: [frontend, backend]
+    # Loopback only: used by deploy.sh's health check, not reachable from the internet.
     ports:
       - "127.0.0.1:4000:4000"
+    mem_limit: ${API_MEM_LIMIT:-512m}
+    pids_limit: 200
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:4000/health/ready >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
     logging: *logging
 
   web:
     image: ${WEB_IMAGE:?Set WEB_IMAGE}
     restart: always
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+      - /app/.next/cache:size=128m,uid=1000,gid=1000,mode=0755
+    networks: [frontend]
+    mem_limit: ${WEB_MEM_LIMIT:-512m}
+    pids_limit: 200
     logging: *logging
 
   caddy:
-    image: caddy:2-alpine
+    image: ${CADDY_IMAGE:-caddy:2-alpine}
     restart: always
     depends_on:
       - web
       - api
     environment:
       DOMAIN: ${DOMAIN:?Set DOMAIN}
-      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL}
+      # Caddy needs a syntactically valid address even in IP-only mode, where it is never used.
+      ACME_EMAIL: ${ACME_EMAIL:-unset@jaindistributor.invalid}
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
     volumes:
       # Directory mount so a redeployed Caddyfile is picked up by `caddy reload`.
       - ./caddy:/etc/caddy:ro
       - caddy_data:/data
       - caddy_config:/config
+    networks: [frontend]
+    mem_limit: 256m
+    pids_limit: 200
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:2019/config/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     logging: *logging
+
+networks:
+  frontend: {}
+  # No outbound internet and no published ports: only the API can reach the database.
+  backend:
+    internal: true
 
 volumes:
   pgdata:

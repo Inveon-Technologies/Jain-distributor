@@ -1,26 +1,54 @@
-# Reverse proxy with automatic HTTPS (Let's Encrypt) for the whole app on one domain:
-#   https://$DOMAIN/api/*     -> API (Express)
-#   https://$DOMAIN/health*   -> API health checks
-#   https://$DOMAIN/*         -> web (Next.js)
+# Reverse proxy with automatic HTTPS (Let's Encrypt) for the whole app on one origin:
+#   /api/*, /health*  -> API (Express)
+#   everything else   -> web (Next.js)
 # DOMAIN and ACME_EMAIL come from the .env file next to docker-compose.prod.yml.
+#   DOMAIN=jaindistributor.in  -> HTTPS with an automatic certificate (DNS must point here first)
+#   DOMAIN=:80                 -> plain HTTP on the server IP, before a domain is set up
 {
+	# Only used when DOMAIN is a hostname (deploy.sh refuses a hostname without ACME_EMAIL).
 	email {$ACME_EMAIL}
+	# Admin API stays inside the container (used only by the health check and `caddy reload`).
+	admin 127.0.0.1:2019
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 60s
+			idle 2m
+		}
+	}
+}
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), geolocation=(self), microphone=(), payment=(), usb=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		# Script/style rules are left to Next.js; these directives block clickjacking, plugins and <base> hijacking.
+		Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'"
+		-Server
+		-X-Powered-By
+	}
 }
 
 {$DOMAIN} {
+	import security_headers
 	encode zstd gzip
 
-	header {
-		Strict-Transport-Security "max-age=31536000; includeSubDomains"
-		X-Content-Type-Options nosniff
-		Referrer-Policy strict-origin-when-cross-origin
-		-Server
-	}
-
-	# Request body limit (order and Item Master import payloads are small JSON).
+	# Request body limit (the JSON backup restore is the largest legitimate request).
 	request_body {
 		max_size 20MB
 	}
+
+	# Next's image optimizer is disabled in next.config.mjs; refuse it here too.
+	@nextImage path /_next/image*
+	respond @nextImage 404
+
+	# Hidden files (.env, .git, ...) are never served.
+	@dotfiles path */.*
+	respond @dotfiles 404
 
 	@api path /api/* /health /health/*
 	handle @api {
@@ -33,11 +61,10 @@
 
 	log {
 		output stdout
-		format console
+		format json
 	}
 }
 
-# Redirect www to the bare domain (only takes effect if DNS for www points here).
-www.{$DOMAIN} {
-	redir https://{$DOMAIN}{uri} permanent
-}
+# Extra sites, e.g. the www -> bare domain redirect. deploy.sh writes conf.d/www.caddy
+# only when DOMAIN is a real hostname (an IP-only setup has no www).
+import /etc/caddy/conf.d/*.caddy

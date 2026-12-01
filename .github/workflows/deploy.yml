@@ -1,0 +1,168 @@
+name: Deploy
+
+# Deploys tested images to the production server over SSH, then checks the live site and rolls back
+# automatically if it is not healthy. Called by CI/CD after every push to main and by Release, and can
+# be run by hand from the Actions tab: to redeploy any earlier build (tag sha-<commit> or a version
+# like 1.2.0), or to roll back to the previous release.
+#
+# Needs (see deploy/README.md):
+#   environment "production" with secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS
+#   (optional DEPLOY_PORT) and variable APP_URL (e.g. https://jaindistributor.in or http://15.134.156.29).
+#   Optional: AWS_DEPLOY_ROLE_ARN + AWS_REGION + AWS_SECURITY_GROUP_ID to open SSH to this runner only
+#   for the length of the deploy, so port 22 can stay closed to the internet.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Image tag to deploy (sha-<commit> or a version such as 1.2.0)
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        options: [deploy, rollback, status]
+        default: deploy
+      tag:
+        description: "Image tag for deploy: sha-<full commit id> (every main build) or a release version like 1.2.0"
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  packages: read
+  id-token: write
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: ${{ inputs.action || 'deploy' }} ${{ inputs.tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    env:
+      ACTION: ${{ inputs.action || 'deploy' }}
+      TAG: ${{ inputs.tag }}
+      SSH_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+    steps:
+      - name: Validate input
+        run: |
+          case "$ACTION" in
+            deploy)
+              [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo "::error::Give a valid tag to deploy"; exit 1; } ;;
+            rollback|status) ;;
+            *) echo "::error::unknown action $ACTION"; exit 1 ;;
+          esac
+          for s in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            [ -n "${!s}" ] || { echo "::error::Secret $s is not set in the production environment (see deploy/README.md)"; exit 1; }
+          done
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+
+      - name: Work out which commit the deploy files come from
+        id: ref
+        run: |
+          if [[ "$TAG" =~ ^sha-([0-9a-f]{40})$ ]]; then ref="${BASH_REMATCH[1]}"
+          elif [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then ref="v$TAG"
+          else ref="$GITHUB_SHA"; fi
+          echo "ref=$ref" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.ref.outputs.ref }}
+          persist-credentials: false
+
+      - name: Set up SSH (pinned host key, no trust-on-first-use)
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" >~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" >~/.ssh/known_hosts
+          cat >~/.ssh/config <<EOF
+          Host prod
+            HostName $DEPLOY_HOST
+            User $DEPLOY_USER
+            Port $SSH_PORT
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            UserKnownHostsFile ~/.ssh/known_hosts
+            ServerAliveInterval 15
+            ConnectTimeout 20
+          EOF
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+
+      - name: AWS credentials (OIDC, optional)
+        if: vars.AWS_DEPLOY_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-south-1' }}
+
+      - name: Open SSH to this runner only (optional)
+        if: vars.AWS_DEPLOY_ROLE_ARN != '' && vars.AWS_SECURITY_GROUP_ID != ''
+        run: |
+          ip=$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')
+          aws ec2 authorize-security-group-ingress --group-id "${{ vars.AWS_SECURITY_GROUP_ID }}" \
+            --ip-permissions "IpProtocol=tcp,FromPort=$SSH_PORT,ToPort=$SSH_PORT,IpRanges=[{CidrIp=$ip/32,Description=github-actions-deploy}]"
+          echo "RUNNER_IP=$ip" >>"$GITHUB_ENV"
+          sleep 5
+
+      - name: ${{ env.ACTION }} on the server
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          case "$ACTION" in
+            deploy)
+              # stdin: registry token (single use, logged out right after the pull), then the deploy files.
+              { printf '%s\n' "$GHCR_TOKEN"
+                tar -C deploy -czf - docker-compose.prod.yml caddy/Caddyfile deploy.sh backup-db.sh restore-db.sh
+              } | ssh prod "deploy $TAG" ;;
+            *) ssh prod "$ACTION" </dev/null ;;
+          esac
+
+      - name: Check the live site
+        id: smoke
+        if: env.ACTION != 'status' && vars.APP_URL != ''
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          url="${APP_URL%/}"
+          for i in $(seq 1 20); do
+            if curl -fsS --max-time 10 "$url/health/ready" | grep -q '"database":"up"' \
+               && [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url/")" = 200 ]; then
+              echo "Live site is healthy: $url"
+              curl -sI "$url/" | grep -iE '^(strict-transport-security|x-frame-options|x-content-type-options):' || true
+              exit 0
+            fi
+            echo "attempt $i: not healthy yet"; sleep 6
+          done
+          echo "::error::$url is not healthy after the deploy"
+          exit 1
+
+      - name: Roll back after a failed live check
+        if: failure() && steps.smoke.outcome == 'failure' && env.ACTION == 'deploy'
+        run: ssh prod rollback </dev/null
+
+      - name: Close SSH again
+        if: always() && env.RUNNER_IP != ''
+        run: |
+          aws ec2 revoke-security-group-ingress --group-id "${{ vars.AWS_SECURITY_GROUP_ID }}" \
+            --protocol tcp --port "$SSH_PORT" --cidr "$RUNNER_IP/32" || true
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -rf ~/.ssh
