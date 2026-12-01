@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { useApp } from "@/context/AppContext";
-import { apiFetch, todayIST } from "@/lib/api";
+import { apiDownload, apiFetch, todayIST } from "@/lib/api";
 import { BilingualName } from "@/components/common/BilingualName";
 import {
   BarChart3,
@@ -99,23 +99,10 @@ export default function ReportsPage() {
   const handleExport = async () => {
     setExporting(true);
     try {
-      const token = typeof window !== "undefined" ? localStorage.getItem("jd_token") : null;
-      const url = `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1"}/dashboard/reports/export?period=${period}&date=${selectedDate}`;
-      const res = await fetch(url, {
-        headers: {
-          Authorization: token ? `Bearer ${token}` : "",
-        },
-      });
-      if (!res.ok) throw new Error("Export failed");
-      const blob = await res.blob();
-      const downloadUrl = window.URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = downloadUrl;
-      a.download = `jain-distributor-report-${period}-${selectedDate}.csv`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.URL.revokeObjectURL(downloadUrl);
+      await apiDownload(
+        `/dashboard/reports/export?period=${period}&date=${selectedDate}`,
+        `jain-distributor-report-${period}-${selectedDate}.csv`
+      );
     } catch {
       alert(mr ? "अहवाल डाउनलोड करताना त्रुटी आली." : "Could not export report. Please try again.");
     } finally {
