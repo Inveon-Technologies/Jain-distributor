@@ -23,6 +23,11 @@ if [ "${FORCE:-}" != "1" ]; then
   [ "$answer" = "restore" ] || { echo "Cancelled."; exit 1; }
 fi
 
+# Work from a private copy so nothing written during the restore can change what is restored.
+work=$(mktemp)
+trap 'rm -f "$work"' EXIT
+cp "$file" "$work"
+
 echo "==> Safety backup of the current data"
 bash ./backup-db.sh
 
@@ -30,7 +35,7 @@ echo "==> Stopping api and web"
 "${COMPOSE[@]}" stop web api
 
 echo "==> Restoring $file"
-gunzip -c "$file" | "${COMPOSE[@]}" exec -T db \
+gunzip -c "$work" | "${COMPOSE[@]}" exec -T db \
   psql -v ON_ERROR_STOP=1 -q -U "${POSTGRES_USER:-jain}" -d "${POSTGRES_DB:-jain_distributor}"
 
 echo "==> Starting api and web"

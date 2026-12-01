@@ -20,7 +20,11 @@ KEEP_DAYS="${KEEP_DAYS:-${BACKUP_KEEP_DAYS:-14}}"
 
 mkdir -p backups
 chmod 700 backups
-file="backups/${POSTGRES_DB:-jain_distributor}-$(date +%Y%m%d-%H%M%S).sql.gz"
+stamp="${POSTGRES_DB:-jain_distributor}-$(date +%Y%m%d-%H%M%S)"
+file="backups/$stamp.sql.gz"
+# Two backups in the same second (e.g. restore-db.sh's safety backup) must never overwrite each other.
+n=1
+while [ -e "$file" ]; do file="backups/$stamp-$n.sql.gz"; n=$((n + 1)); done
 tmp="$file.partial"
 
 docker compose -f docker-compose.prod.yml exec -T db \
