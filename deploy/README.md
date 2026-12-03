@@ -129,7 +129,7 @@ restricted one. The next deploy switches the stack to the tested GHCR images.
   | `DEPLOY_KNOWN_HOSTS` | the `ssh-keyscan` line from Part 2 |
   | `DEPLOY_PORT` | only if SSH is not on 22 |
 
-* *Environment variable:* `APP_URL` = `http://15.134.156.29` (later `https://jaindistributor.in`).
+* *Environment variable (or secret):* `APP_URL` = `http://15.134.156.29` (later `https://jaindistributor.in`).
 
 Then delete the local `jain-deploy` private key, or keep it in a password manager.
 
@@ -137,7 +137,7 @@ Then delete the local `jain-deploy` private key, or keep it in a password manage
 
 | Variable | Value |
 | --- | --- |
-| `DEPLOY_ENABLED` | `true` |
+| `DEPLOY_DISABLED` | set to `true` only to pause automatic deploys (every green push to `main` deploys by default) |
 | `AWS_DEPLOY_ROLE_ARN`, `AWS_REGION`, `AWS_SECURITY_GROUP_ID` | only for Part 1 step 6 |
 | `SECURITY_STRICT` | `true` once the Next 16 / zod 4 upgrades are done, to make vulnerability findings block merges |
 | `NEXT_PUBLIC_API_URL` | leave unset (the web app calls the API on its own origin) |

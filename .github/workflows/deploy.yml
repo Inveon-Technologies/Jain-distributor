@@ -7,7 +7,7 @@ name: Deploy
 #
 # Needs (see deploy/README.md):
 #   environment "production" with secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS
-#   (optional DEPLOY_PORT) and variable APP_URL (e.g. https://jaindistributor.in or http://15.134.156.29).
+#   (optional DEPLOY_PORT) and APP_URL (e.g. https://jaindistributor.in), as an environment variable or secret.
 #   Optional: AWS_DEPLOY_ROLE_ARN + AWS_REGION + AWS_SECURITY_GROUP_ID to open SSH to this runner only
 #   for the length of the deploy, so port 22 can stay closed to the internet.
 on:
@@ -50,6 +50,8 @@ jobs:
       ACTION: ${{ inputs.action || 'deploy' }}
       TAG: ${{ inputs.tag }}
       SSH_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+      # Accepted as a variable or a secret.
+      APP_URL: ${{ vars.APP_URL || secrets.APP_URL }}
     steps:
       - name: Validate input
         run: |
@@ -136,9 +138,7 @@ jobs:
 
       - name: Check the live site
         id: smoke
-        if: env.ACTION != 'status' && vars.APP_URL != ''
-        env:
-          APP_URL: ${{ vars.APP_URL }}
+        if: env.ACTION != 'status' && env.APP_URL != ''
         run: |
           url="${APP_URL%/}"
           for i in $(seq 1 20); do

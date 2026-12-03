@@ -213,8 +213,8 @@ jobs:
   deploy:
     name: Deploy to production
     needs: images
-    # Opt in with the repository variable DEPLOY_ENABLED=true (see deploy/README.md).
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_ENABLED == 'true'
+    # Every green push to main deploys. To pause auto-deploy, set the repository variable DEPLOY_DISABLED=true.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY_DISABLED != 'true'
     permissions:
       contents: read
       packages: read
