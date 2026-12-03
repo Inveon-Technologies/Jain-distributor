@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, Suspense } from "react";
+import { itemNames } from "@/utils/itemName";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useApp } from "@/context/AppContext";
 import { QuantityStepper } from "@/components/common/QuantityStepper";
@@ -137,9 +138,9 @@ function ItemMatch({
                       : "bg-white border-slate-200 hover:border-emerald-300"
                   }`}
                 >
-                  <span className="font-bold text-slate-900 block">{s.name}</span>
+                  <span className="font-bold text-slate-900 block">{itemNames(s, language).primary}</span>
                   <span className="text-[11px] text-slate-500">
-                    {s.marathiName ? `${s.marathiName} · ` : ""}
+                    {itemNames(s, language).secondary ? `${itemNames(s, language).secondary} · ` : ""}
                     {s.unit}
                   </span>
                 </button>
