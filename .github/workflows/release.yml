@@ -92,7 +92,7 @@ jobs:
   deploy:
     name: Deploy release
     needs: images
-    if: vars.DEPLOY_ENABLED == 'true'
+    if: vars.DEPLOY_DISABLED != 'true'
     permissions:
       contents: read
       packages: read
