@@ -9,6 +9,7 @@ import { BilingualName } from "@/components/common/BilingualName";
 import { apiFetch, toOrder, ApiOrder } from "@/lib/api";
 import type { Order, OrderItem, Salesperson, Shop, Village } from "@/data/types";
 import { OrderStatusBadge } from "@/components/admin/OrderStatusBadge";
+import { autoMarathiItemName, autoMarathiUnit } from "@/utils/itemName";
 import {
   ArrowLeft,
   Store,
@@ -24,8 +25,8 @@ const DEVANAGARI = /[\u0900-\u097F]/;
 
 /**
  * Item name and unit for the printed receipt. Lines are stored as "मराठी (English)" or, for Item
- * Master lines, as the Marathi/spoken name plus the master's English name. Marathi falls back to
- * English when the item has no Marathi name.
+ * Master lines, as the Marathi/spoken name plus the master's English name.
+ * Lines without a Marathi name get one made from the English name (utils/itemName.ts).
  */
 function printedItem(it: OrderItem, lang: PrintLang): { name: string; unit: string } {
   const nameMatch = it.name.match(/^(.*?)\s*\((.*?)\)$/);
@@ -33,9 +34,10 @@ function printedItem(it: OrderItem, lang: PrintLang): { name: string; unit: stri
   const mrName = nameMatch ? nameMatch[1] : it.name;
   const enName = it.itemName || (nameMatch ? nameMatch[2] : it.name);
   if (lang === "en") return { name: enName, unit: unitMatch ? unitMatch[2] : it.unit };
+  const mrUnit = unitMatch ? unitMatch[1] : it.unit;
   return {
-    name: DEVANAGARI.test(mrName) ? mrName : enName,
-    unit: unitMatch ? unitMatch[1] : it.unit,
+    name: DEVANAGARI.test(mrName) ? mrName : autoMarathiItemName(enName),
+    unit: autoMarathiUnit(mrUnit),
   };
 }
 
@@ -418,35 +420,18 @@ export default function OrderDetailsPage() {
 
               <div className="divide-y divide-slate-100 text-xs sm:text-sm mt-1">
                 {order?.items.map((it, idx) => {
-                  const nameMatch = it.name.match(/^(.*?)\s*\((.*?)\)$/);
-                  const unitMatch = it.unit.match(/^(.*?)\s*\((.*?)\)$/);
-
+                  const shown = printedItem(it, language);
+                  const english = printedItem(it, "en");
                   return (
-                    <div key={idx} className="py-2.5 flex items-center justify-between">
-                      <div>
-                        <span className="font-bold text-slate-900 block leading-tight">
-                          {nameMatch ? (
-                            <BilingualName
-                              mr={nameMatch[1]}
-                              en={nameMatch[2]}
-                              secondaryClassName="text-xs font-normal text-slate-500 ml-1.5"
-                            />
-                          ) : (
-                            it.name
-                          )}
-                        </span>
-                      </div>
-                      <span className="font-extrabold text-brand-primary px-2.5 py-1 rounded-lg bg-emerald-50">
-                        {it.quantity}{" "}
-                        {unitMatch ? (
-                          <BilingualName
-                            mr={unitMatch[1]}
-                            en={unitMatch[2]}
-                            secondaryClassName="text-[10px] font-normal text-slate-500 ml-1"
-                          />
-                        ) : (
-                          it.unit
+                    <div key={idx} className="py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className="font-bold text-slate-900 block leading-tight">{shown.name}</span>
+                        {language === "mr" && english.name !== shown.name && (
+                          <span className="text-xs font-normal text-slate-500 block">{english.name}</span>
                         )}
+                      </div>
+                      <span className="font-extrabold text-brand-primary px-2.5 py-1 rounded-lg bg-emerald-50 shrink-0">
+                        {it.quantity} {shown.unit}
                       </span>
                     </div>
                   );
