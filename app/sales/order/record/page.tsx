@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, Suspense } from "react";
+import { itemNames } from "@/utils/itemName";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useApp } from "@/context/AppContext";
 import { QuantityStepper } from "@/components/common/QuantityStepper";
@@ -238,10 +239,10 @@ function RecordOrderContent() {
                 >
                   <div className="min-w-0">
                     <span className="block font-bold text-slate-900 text-sm truncate">
-                      {item.marathiName || item.name}
+                      {itemNames(item, language).primary}
                     </span>
-                    {item.marathiName && (
-                      <span className="block text-xs text-slate-500 truncate">{item.name}</span>
+                    {itemNames(item, language).secondary && (
+                      <span className="block text-xs text-slate-500 truncate">{itemNames(item, language).secondary}</span>
                     )}
                   </div>
                   <span className="text-xs text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-lg shrink-0">
@@ -281,11 +282,11 @@ function RecordOrderContent() {
                 {/* Item info */}
                 <div className="flex-1 min-w-0">
                   <span className="block font-bold text-slate-900 text-sm leading-tight truncate">
-                    {item.marathiName || item.name}
+                    {itemNames(item, language).primary}
                   </span>
-                  {item.marathiName && (
-                    <span className="block text-xs text-slate-400 truncate">{item.name}</span>
-                  )}
+                  {itemNames(item, language).secondary && (
+                      <span className="block text-xs text-slate-400 truncate">{itemNames(item, language).secondary}</span>
+                    )}
                   <span className="inline-block text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-1.5 py-0.5 rounded-md mt-0.5">
                     {item.unit}
                   </span>
@@ -296,7 +297,7 @@ function RecordOrderContent() {
                   <QuantityStepper
                     value={item.quantity}
                     onChange={(q) => handleSetQuantity(idx, q)}
-                    label={item.marathiName || item.name}
+                    label={itemNames(item, language).primary}
                   />
                   <button
                     type="button"

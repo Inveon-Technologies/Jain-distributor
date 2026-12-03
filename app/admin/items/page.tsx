@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { itemNames } from "@/utils/itemName";
 import { useApp } from "@/context/AppContext";
 import { translations } from "@/data/translations";
 import { apiDownload, apiFetch, ApiError } from "@/lib/api";
@@ -312,8 +313,10 @@ export default function AdminItemsPage() {
             {trySuggestions.map((s, i) => (
               <li key={s.id} className="px-4 py-2.5 flex items-center justify-between gap-3 text-sm">
                 <div className="min-w-0">
-                  <span className={`font-bold ${i === 0 ? "text-brand-primary" : "text-slate-800"}`}>{s.name}</span>
-                  {s.marathiName && <span className="text-xs text-slate-500 ml-2">{s.marathiName}</span>}
+                  <span className={`font-bold ${i === 0 ? "text-brand-primary" : "text-slate-800"}`}>{itemNames(s, language).primary}</span>
+                  {itemNames(s, language).secondary && (
+                    <span className="text-xs text-slate-500 ml-2">{itemNames(s, language).secondary}</span>
+                  )}
                   <span className="text-[11px] text-slate-400 ml-2">{s.unit}</span>
                 </div>
                 <span className="text-[11px] font-bold text-slate-500 shrink-0">{Math.round(s.score * 100)}%</span>
@@ -383,8 +386,10 @@ export default function AdminItemsPage() {
               {items.map((item) => (
                 <tr key={item.id} className="hover:bg-slate-50/60">
                   <td className="px-4 py-3">
-                    <span className="font-bold text-slate-900 block">{item.name}</span>
-                    {item.marathiName && <span className="text-xs text-slate-500">{item.marathiName}</span>}
+                    <span className="font-bold text-slate-900 block">{itemNames(item, language).primary}</span>
+                    {itemNames(item, language).secondary && (
+                      <span className="text-xs text-slate-500">{itemNames(item, language).secondary}</span>
+                    )}
                   </td>
                   <td className="px-4 py-3 text-xs font-semibold text-slate-600 whitespace-nowrap">{item.unit}</td>
                   <td className="px-4 py-3 text-right text-xs font-bold text-slate-700 whitespace-nowrap">{formatPrice(item.price)}</td>
