@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/context/AppContext";
 import { translations } from "@/data/translations";
@@ -18,7 +18,7 @@ import {
 
 export default function AdminOrdersPage() {
   const router = useRouter();
-  const { language, orders, shops, villages, salespersons, setOrderStatus, deleteOrder } = useApp();
+  const { language, orders, shops, villages, salespersons, setOrderStatus, deleteOrder, loading } = useApp();
   const t = translations[language];
 
   const [searchQuery, setSearchQuery] = useState("");
@@ -28,6 +28,10 @@ export default function AdminOrdersPage() {
   const [pendingAction, setPendingAction] = useState<{ order: Order; action: "cancel" | "delete" } | null>(null);
   const [working, setWorking] = useState(false);
   const mr = language === "mr";
+  // Lookups by id: up to 500 orders x 500 shops was a quarter-million comparisons on every keystroke.
+  const shopById = useMemo(() => new Map(shops.map((s) => [s.id, s])), [shops]);
+  const villageById = useMemo(() => new Map(villages.map((v) => [v.id, v])), [villages]);
+  const salespersonById = useMemo(() => new Map(salespersons.map((s) => [s.id, s])), [salespersons]);
 
   const confirmPendingAction = async () => {
     if (!pendingAction || working) return;
@@ -39,7 +43,7 @@ export default function AdminOrdersPage() {
   };
 
   const filteredOrders = orders.filter((order) => {
-    const shop = shops.find((s) => s.id === order.shopId);
+    const shop = shopById.get(order.shopId);
     const matchesSearch =
       order.displayId.toLowerCase().includes(searchQuery.toLowerCase()) ||
       shop?.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -139,10 +143,15 @@ export default function AdminOrdersPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700 font-medium">
+              {loading && orders.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-slate-400">{mr ? "लोड होत आहे..." : "Loading..."}</td>
+                </tr>
+              )}
               {filteredOrders.map((order) => {
-                const shop = shops.find((s) => s.id === order.shopId);
-                const village = villages.find((v) => v.id === order.villageId);
-                const sp = salespersons.find((s) => s.id === order.salespersonId);
+                const shop = shopById.get(order.shopId);
+                const village = villageById.get(order.villageId);
+                const sp = salespersonById.get(order.salespersonId);
 
                 return (
                   <tr key={order.id} className="hover:bg-slate-50/70 transition">

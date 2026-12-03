@@ -4,6 +4,7 @@ import { ensureAdmin } from "./db/bootstrap.js";
 import { migrate } from "./db/migrate.js";
 import { pool } from "./db/pool.js";
 import { logger } from "./lib/logger.js";
+import { warmItemCatalog } from "./modules/items/catalog.js";
 
 async function main() {
   await migrate();
@@ -11,6 +12,7 @@ async function main() {
 
   const server = createApp().listen(config.PORT, () => {
     logger.info({ port: config.PORT, env: config.NODE_ENV }, "Jain Distributor API listening");
+    warmItemCatalog();
   });
 
   const shutdown = (signal: string) => {

@@ -11,6 +11,8 @@ import { AUTO_MATCH_SCORE, ItemMatcher, type CatalogItem, type Suggestion } from
 const TTL_MS = 5 * 60 * 1000;
 let cached: { matcher: ItemMatcher; at: number } | undefined;
 let loading: Promise<ItemMatcher> | undefined;
+/** Bumped by every Item Master change, so a load that started before the change is never cached. */
+let generation = 0;
 
 async function load(): Promise<ItemMatcher> {
   const { rows } = await pool.query<CatalogItem>(
@@ -20,21 +22,42 @@ async function load(): Promise<ItemMatcher> {
   return new ItemMatcher(rows);
 }
 
-export async function itemMatcher(): Promise<ItemMatcher> {
-  if (cached && Date.now() - cached.at < TTL_MS) return cached.matcher;
-  loading ??= load()
+function rebuild(): Promise<ItemMatcher> {
+  if (loading) return loading;
+  const startedAt = generation;
+  const promise = load()
     .then((matcher) => {
-      cached = { matcher, at: Date.now() };
+      if (generation === startedAt) cached = { matcher, at: Date.now() };
       return matcher;
     })
     .finally(() => {
-      loading = undefined;
+      if (loading === promise) loading = undefined;
     });
-  return loading;
+  loading = promise;
+  return promise;
+}
+
+export async function itemMatcher(): Promise<ItemMatcher> {
+  if (cached && Date.now() - cached.at < TTL_MS) return cached.matcher;
+  // Past the TTL with no change made through this API: answer from the current index and refresh it
+  // in the background, so nobody waits on the rebuild. After a change `cached` is cleared and the
+  // next request waits for a fresh index.
+  if (cached) {
+    rebuild().catch(() => undefined);
+    return cached.matcher;
+  }
+  return rebuild();
+}
+
+/** Builds the index when the API starts, so the first voice order after a deploy is not slower. */
+export function warmItemCatalog() {
+  rebuild().catch(() => undefined);
 }
 
 export function invalidateItemCatalog() {
+  generation++;
   cached = undefined;
+  loading = undefined;
 }
 
 export interface MatchedOrderItem extends OrderItem {
