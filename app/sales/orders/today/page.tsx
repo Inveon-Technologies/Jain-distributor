@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { autoMarathiItemName, autoMarathiUnit } from "@/utils/itemName";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/context/AppContext";
 import { translations } from "@/data/translations";
@@ -128,7 +129,8 @@ export default function TodayOrdersPage() {
                     >
                       <Package className="w-3 h-3 text-slate-400" />
                       <span>
-                        {it.name}: <strong>{it.quantity} {it.unit}</strong>
+                        {mr ? autoMarathiItemName(it.name) : it.name}:{" "}
+                        <strong>{it.quantity} {mr ? autoMarathiUnit(it.unit) : it.unit}</strong>
                       </span>
                     </span>
                   ))}

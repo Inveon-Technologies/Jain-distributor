@@ -30,3 +30,11 @@ test("items without a Marathi name get one made from the English name", async ()
   assert.equal(autoMarathiItemName("ST LOUIS 50 ML RS 288"), "सेंट लुईस 50 मिली ₹288");
   assert.equal(autoMarathiItemName("पार्ले जी"), "पार्ले जी");
 });
+
+test("pack units turn into Marathi", async () => {
+  const { autoMarathiUnit } = await import("../../utils/itemName.ts");
+  assert.equal(autoMarathiUnit("PCS"), "नग");
+  assert.equal(autoMarathiUnit("BAG 25 KG"), "गोणी 25 किलो");
+  assert.equal(autoMarathiUnit("JAR 205"), "बरणी 205");
+  assert.equal(autoMarathiUnit("पाकीट"), "पाकीट");
+});

@@ -48,6 +48,19 @@ export function autoMarathiItemName(name: string): string {
   return out.replace(/\s+/g, " ").trim();
 }
 
+const PACK_UNITS_MR: Record<string, string> = {
+  PCS: "नग", PC: "नग", NOS: "नग", UNIT: "नग", PKT: "पाकीट", JAR: "बरणी", BOX: "बॉक्स", PATTI: "पट्टी",
+  GATTU: "गठ्ठा", DOZ: "डझन", DZN: "डझन", KG: "किलो", GM: "ग्रॅम", BAG: "गोणी", DABBA: "डबा",
+  TRAY: "ट्रे", COMBO: "कॉम्बो", PUDA: "पुडा", POUCH: "पाउच", GROSS: "ग्रोस", TIN: "डबा", CAN: "कॅन",
+  BUNDLE: "बंडल", BOTTLE: "बाटली", BTL: "बाटली", LTR: "लिटर", ML: "मिली", FREE: "फ्री", FR: "फ्री",
+};
+
+/** "PCS" → "नग", "BAG 25 KG" → "गोणी 25 किलो", "PKT 24" → "पाकीट 24". Already-Marathi units stay. */
+export function autoMarathiUnit(unit: string): string {
+  if (!unit || isDevanagari(unit)) return unit;
+  return unit.replace(/[A-Za-z]+/g, (w) => PACK_UNITS_MR[w.toUpperCase()] ?? wordToMarathi(w, false));
+}
+
 /**
  * Which Item Master name to show first. In Marathi the item's Marathi name leads, with the English
  * billing name underneath; items without a saved Marathi name get one made automatically from the

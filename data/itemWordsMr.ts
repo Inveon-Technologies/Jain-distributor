@@ -422,7 +422,7 @@ export const ITEM_WORDS_MR: Record<string, string> = {
   GAME: "गेम",
   GANESH: "गणेश",
   GANPATI: "गणपती",
-  GARL: "गर्ल",
+  GARL: "लसूण",
   GARLIC: "लसूण",
   GARNIER: "गार्नियर",
   GATTU: "गट्टू",
