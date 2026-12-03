@@ -1,14 +1,20 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { AppProvider } from "@/context/AppContext";
-import { Noto_Sans_Devanagari, Plus_Jakarta_Sans } from "next/font/google";
+import localFont from "next/font/local";
 
-// Fonts are downloaded at build time and served from this site with the page's own CSS, so the
-// first screen no longer waits on a chain of requests to Google (CSS @import -> font CSS -> files).
-const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], display: "swap", variable: "--font-jakarta" });
-const devanagari = Noto_Sans_Devanagari({
-  subsets: ["devanagari"],
-  weight: ["400", "500", "600", "700", "800"],
+// Fonts ship with the app (app/fonts, SIL Open Font License) and are served from this site, preloaded
+// with the page's CSS: the first screen no longer waits on requests to Google, and the build no
+// longer downloads them (next/font/google failed the build when Google's answer changed format).
+const jakarta = localFont({
+  src: "./fonts/PlusJakartaSans-latin.woff2",
+  weight: "200 800",
+  display: "swap",
+  variable: "--font-jakarta",
+});
+const devanagari = localFont({
+  src: "./fonts/NotoSansDevanagari-devanagari.woff2",
+  weight: "100 900",
   display: "swap",
   variable: "--font-devanagari",
 });
