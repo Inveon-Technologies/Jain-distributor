@@ -23,6 +23,11 @@ notes when the matching `vx.y.z` tag is pushed.
 
 ### Changed
 
+- Faster app: the logos were up to 4,000 px wide (1.1 MB on the login page) and are now resized
+  to the size they are shown at (about 30 KB); fonts are served from the app itself instead of a
+  chain of requests to Google that held up the first screen; logos are cached for a day. Login
+  opens the next page straight away and loads the lists in the background, and the Item Master
+  voice index is built when the API starts and refreshed in the background.
 - Only admins can add shops (`POST /shops` is admin-only). The salesperson app no longer has an
   "Add new shop" screen; the admin Shops page has an "Add New Shop" button. Salespersons can still
   correct shop details as before.

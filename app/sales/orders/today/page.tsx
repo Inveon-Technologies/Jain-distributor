@@ -19,7 +19,7 @@ import { OrderStatusBadge } from "@/components/admin/OrderStatusBadge";
 
 export default function TodayOrdersPage() {
   const router = useRouter();
-  const { language, orders, shops, villages, currentUser } = useApp();
+  const { language, orders, shops, villages, currentUser, loading } = useApp();
   const t = translations[language];
 
   // Filter orders for current salesperson
@@ -57,7 +57,9 @@ export default function TodayOrdersPage() {
       </div>
 
       {/* Orders List */}
-      {userOrders.length === 0 ? (
+      {userOrders.length === 0 && loading ? (
+        <div className="p-8 text-center text-slate-400">{mr ? "लोड होत आहे..." : "Loading..."}</div>
+      ) : userOrders.length === 0 ? (
         <div className="bg-white rounded-3xl p-10 border border-dashed border-slate-200 text-center space-y-3">
           <ClipboardList className="w-12 h-12 text-slate-300 mx-auto" />
           <p className="text-slate-500 font-medium text-sm">{t.noOrdersYet}</p>

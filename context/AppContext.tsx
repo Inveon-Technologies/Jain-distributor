@@ -188,15 +188,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setSelectedShop(null);
   }, []);
 
+  /**
+   * Signs the user in and loads their lists in the background. The next page opens straight away
+   * and shows "Loading..." until the lists arrive, instead of the login button spinning until every
+   * list (up to 500 orders and 500 shops) has downloaded.
+   */
   const startSession = useCallback(
-    async (user: CurrentUser) => {
+    (user: CurrentUser) => {
       setCurrentUser(user);
       setLoading(true);
-      try {
-        await loadAll(user.role);
-      } finally {
-        setLoading(false);
-      }
+      loadAll(user.role)
+        .catch(() => undefined)
+        .finally(() => setLoading(false));
     },
     [loadAll],
   );
@@ -211,7 +214,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       .then(({ user }) => {
         const u = toCurrentUser(user);
         setLanguage(u.role === "ADMIN" ? "en" : "mr");
-        return startSession(u);
+        startSession(u);
       })
       .catch(() => clearSession())
       .finally(() => setAuthReady(true));
@@ -232,7 +235,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setAuthToken(token);
       const u = toCurrentUser(user);
       setLanguage(u.role === "ADMIN" ? "en" : "mr");
-      await startSession(u);
+      startSession(u);
       return { success: true, role: u.role };
     } catch (err) {
       return { ...failure(err), error: err instanceof ApiError ? err.code : "ERROR" };
