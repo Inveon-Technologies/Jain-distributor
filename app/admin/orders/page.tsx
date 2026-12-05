@@ -8,6 +8,7 @@ import { formatBilingual } from "@/utils/transliterate";
 import { BilingualName } from "@/components/common/BilingualName";
 import type { Order } from "@/data/types";
 import { OrderStatusBadge } from "@/components/admin/OrderStatusBadge";
+import { PrintTicks } from "@/components/admin/PrintTicks";
 import {
   Search,
   MapPin,
@@ -156,7 +157,10 @@ export default function AdminOrdersPage() {
                 return (
                   <tr key={order.id} className="hover:bg-slate-50/70 transition">
                     <td className="py-3.5 px-4 font-mono font-bold text-brand-dark">
-                      {order.displayId}
+                      <span className="inline-flex items-center gap-1">
+                        {order.displayId}
+                        <PrintTicks count={order.printCount} language={language} />
+                      </span>
                       <span className="block text-[10px] text-slate-400 font-normal">
                         {order.createdAt}
                       </span>

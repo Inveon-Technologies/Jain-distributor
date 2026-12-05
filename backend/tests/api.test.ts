@@ -481,6 +481,17 @@ describe("orders, visits and dashboard", () => {
     expect((await api().patch(`/api/v1/orders/${orderId}`).set(auth(sales)).send({ status: "CANCELLED" })).status).toBe(403);
   });
 
+  it("counts receipt prints for the order ticks", async () => {
+    expect((await api().get(`/api/v1/orders/${orderId}`).set(auth(admin))).body.data.printCount).toBe(0);
+    const first = await api().post(`/api/v1/orders/${orderId}/prints`).set(auth(admin)).send({ language: "mr" });
+    expect(first.status).toBe(201);
+    expect(first.body.data.printCount).toBe(1);
+    await api().post(`/api/v1/orders/${orderId}/prints`).set(auth(admin)).send({});
+    const list = await api().get("/api/v1/orders").set(auth(admin));
+    expect(list.body.data.find((o: { id: string }) => o.id === orderId).printCount).toBe(2);
+    expect((await api().post(`/api/v1/orders/${orderId}/prints`).set(auth(sales)).send({})).status).toBe(403);
+  });
+
   it("dashboard reflects today's activity", async () => {
     const summary = await api().get("/api/v1/dashboard/summary").set(auth(admin));
     expect(summary.body.data).toMatchObject({

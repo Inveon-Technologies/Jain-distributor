@@ -9,6 +9,7 @@ import { BilingualName } from "@/components/common/BilingualName";
 import { apiFetch, toOrder, ApiOrder } from "@/lib/api";
 import type { Order, OrderItem, Salesperson, Shop, Village } from "@/data/types";
 import { OrderStatusBadge } from "@/components/admin/OrderStatusBadge";
+import { PrintTicks } from "@/components/admin/PrintTicks";
 import { autoMarathiItemName, autoMarathiUnit } from "@/utils/itemName";
 import {
   ArrowLeft,
@@ -65,7 +66,7 @@ export default function OrderDetailsPage() {
   const router = useRouter();
   const params = useParams();
   const orderId = params?.id as string;
-  const { language, orders, shops, villages, salespersons } = useApp();
+  const { language, orders, shops, villages, salespersons, recordOrderPrint } = useApp();
   const t = translations[language];
 
   const contextOrder = orders.find((o) => o.id === orderId);
@@ -137,6 +138,12 @@ export default function OrderDetailsPage() {
   const handlePrint = (lang: PrintLang) => {
     setPrintLang(lang);
     setPrintMenuOpen(false);
+    // Count the print for the ticks in the order list; a failed count must not block printing.
+    recordOrderPrint(orderId, lang)
+      .then((updated) => {
+        if (!contextOrder) setFetchedOrder(updated);
+      })
+      .catch(() => {});
     // Let React render the receipt in the chosen language before the print dialog opens.
     if (typeof window !== "undefined") setTimeout(() => window.print(), 50);
   };
@@ -237,6 +244,7 @@ export default function OrderDetailsPage() {
               <span className="font-mono text-sm px-3 py-1 rounded-xl bg-slate-100 font-bold text-slate-700">
                 {order?.displayId}
               </span>
+              <PrintTicks count={order.printCount} language={language} />
             </div>
             <p className="text-xs sm:text-sm text-slate-500 font-medium mt-1">
               {language === "mr"
