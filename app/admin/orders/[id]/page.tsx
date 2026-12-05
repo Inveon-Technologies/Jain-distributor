@@ -21,6 +21,13 @@ import {
 
 type PrintLang = "mr" | "en";
 
+/** Rows on the printed order form; blank rows fill the table up to this, like the paper form. */
+const PRINT_MIN_ROWS = 22;
+
+function CheckBox() {
+  return <span className="inline-block w-3 h-3 border border-black align-middle" />;
+}
+
 const DEVANAGARI = /[\u0900-\u097F]/;
 
 /**
@@ -126,9 +133,6 @@ export default function OrderDetailsPage() {
   /** Language of the printed receipt; the admin picks it each time they print. */
   const [printLang, setPrintLang] = useState<PrintLang>(language);
   const [printMenuOpen, setPrintMenuOpen] = useState(false);
-  /** Picks the Marathi or English text for the printed receipt. */
-  const P = (mrText: string | null | undefined, enText: string | null | undefined) =>
-    (printLang === "mr" ? mrText : enText) ?? "";
 
   const handlePrint = (lang: PrintLang) => {
     setPrintLang(lang);
@@ -137,12 +141,14 @@ export default function OrderDetailsPage() {
     if (typeof window !== "undefined") setTimeout(() => window.print(), 50);
   };
 
-  const statusLabel =
-    order?.status === "CANCELLED"
-      ? P("रद्द", "Cancelled")
-      : order?.status === "DELIVERED"
-        ? P("वितरीत", "Delivered")
-        : P("निश्चित", "Confirmed");
+  /** Marathi print shows "मराठी (English)" like the paper form; English print shows English. */
+  const B = (mrText: string | null | undefined, enText: string | null | undefined) => {
+    const mr = mrText?.trim() || "";
+    const en = enText?.trim() || "";
+    if (printLang === "en") return en || mr;
+    if (mr && en && mr !== en) return `${mr} (${en})`;
+    return mr || en;
+  };
 
   const totalQuantity =
     order?.items.reduce((acc, curr) => acc + curr.quantity, 0) || 0;
@@ -461,9 +467,9 @@ export default function OrderDetailsPage() {
       </div>
 
       {/* ========================================================================= */}
-      {/* 2. DEDICATED PRINTABLE ORDER RECEIPT / DELIVERY CHALLAN (Print Only)      */}
+      {/* 2. PRINTABLE ORDER FORM (Print Only), laid out like the client's paper form */}
       {/* ========================================================================= */}
-      <div className="hidden print:block font-sans text-slate-900 bg-white p-4 max-w-4xl mx-auto" lang={printLang}>
+      <div className="hidden print:block text-black bg-white max-w-4xl mx-auto text-[13px] leading-snug" lang={printLang}>
         {/* CSS rules for printing */}
         <style
           dangerouslySetInnerHTML={{
@@ -483,184 +489,103 @@ export default function OrderDetailsPage() {
           }}
         />
 
-        {/* Voucher Header with Official Jain Distributor Logo */}
-        <div className="border-b-2 border-slate-800 pb-4 mb-4">
-          <div className="flex items-start justify-between">
-            <div className="flex items-center gap-3.5">
-              <img
-                src="/images/logo-cropped.png"
-                alt="Jain Distributor"
-                className="h-16 w-auto object-contain"
-              />
-              <div>
-                <h1 className="text-2xl font-black text-slate-900 tracking-tight leading-none">
-                  {P("जैन डिस्ट्रीब्युटर", "JAIN DISTRIBUTOR")}
-                </h1>
-                <span className="text-xs font-bold text-slate-700 block mt-1">
-                  {P("एफएमसीजी व किराणा घाऊक वितरण", "FMCG & Kirana Wholesale Distribution")}
-                </span>
-                <span className="text-[11px] text-slate-500 block">
-                  Station Road, Market Yard, Pandharpur, Dist. Solapur - 413304
-                </span>
-                <span className="text-[11px] text-slate-500 block">
-                  Phone: +91 98220 12345 / 94230 11223 • Email: orders@jaindistributor.in
-                </span>
-              </div>
-            </div>
-
-            <div className="text-right">
-              <span className="inline-block px-3 py-1 bg-emerald-100 border border-emerald-300 text-emerald-800 text-xs font-extrabold rounded uppercase tracking-wider mb-1">
-                {P("ऑर्डर पावती", "Order Delivery Challan")}
-              </span>
-              <div className="text-xs font-mono font-bold text-slate-800 mt-1">
-                {P("क्रमांक", "No")}: {order?.displayId}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                {P("दिनांक", "Date")}: {order?.createdAt}
-              </div>
-            </div>
-          </div>
+        {/* Header: logo, company name, tagline and phones */}
+        <div className="relative text-center pb-1">
+          <img
+            src="/images/logo-cropped.png"
+            alt="Jain Distributor"
+            className="absolute left-0 top-0 h-12 w-auto object-contain"
+          />
+          <h1 className="text-lg font-bold tracking-wide">JAIN DISTRIBUTOR</h1>
+          <p className="text-[15px]">FMCG &amp; Wholesale Distribution Phone: +91 9822012345 / 9423011223</p>
+        </div>
+        <div className="flex items-center justify-between font-bold text-sm mt-1 mb-3">
+          <span>Date: {order.createdAt}</span>
+          <span>No.: {order.displayId}</span>
         </div>
 
-        {/* 2-Column Info: Customer / Retailer vs Order & Booking */}
-        <div className="grid grid-cols-2 gap-4 border border-slate-300 rounded-lg p-3 text-xs mb-4 bg-slate-50/50">
-          {/* Customer / Retailer Info */}
-          <div className="space-y-1.5 border-r border-slate-200 pr-3">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
-              {P("ग्राहक / दुकानाची माहिती", "Customer Details")}
-            </span>
-            <div className="text-sm font-black text-slate-900">
-              {P(shop?.name || shop?.nameEn, shop?.nameEn || shop?.name)}
-            </div>
+        {/* Customer details and booking info */}
+        <div className="grid grid-cols-2 border border-black mb-3">
+          <div className="p-2 border-r border-black space-y-0.5">
+            <div>ग्राहक / दुकानदाराची माहिती (CUSTOMER DETAILS)</div>
+            <div>{B(shop?.owner || shop?.name, shop?.ownerEn || shop?.nameEn)}</div>
             <div>
-              <span className="font-bold text-slate-700">{P("मालक", "Owner")}:</span>{" "}
-              {P(shop?.owner || shop?.ownerEn, shop?.ownerEn || shop?.owner)}
-            </div>
-            <div>
-              <span className="font-bold text-slate-700">{P("गाव", "Village")}:</span>{" "}
-              {P(village?.marathiName || village?.englishName, village?.englishName || village?.marathiName)}
+              गाव (Village): {B(village?.marathiName, village?.englishName)}
               {village?.taluka ? `, ${village.taluka}` : ""}
             </div>
-            <div>
-              <span className="font-bold text-slate-700">{P("मोबाईल", "Phone")}:</span> {shop?.mobile}
-            </div>
-            <div>
-              <span className="font-bold text-slate-700">{P("पत्ता", "Address")}:</span>{" "}
-              {P(shop?.address || shop?.addressEn, shop?.addressEn || shop?.address)}
-            </div>
+            <div>मोबाईल (Phone): {shop?.mobile} / WP No.</div>
+            <div>पत्ता (Address): {B(shop?.address, shop?.addressEn)}</div>
           </div>
-
-          {/* Salesperson & Dispatch Info */}
-          <div className="space-y-1.5 pl-1">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-500 block">
-              {P("ऑर्डर व वितरण माहिती", "Order & Dispatch Info")}
-            </span>
-            <div>
-              <span className="font-bold text-slate-700">{P("ऑर्डर क्रमांक", "Order No.")}:</span>{" "}
-              <span className="font-mono font-bold text-slate-900">{order?.displayId}</span>
-            </div>
-            <div>
-              <span className="font-bold text-slate-700">{P("नोंदणी तारीख", "Booked On")}:</span> {order?.createdAt}
-            </div>
-            <div>
-              <span className="font-bold text-slate-700">{P("सेल्समन", "Booked By")}:</span>{" "}
-              {P(salesperson?.name || salesperson?.nameEn, salesperson?.nameEn || salesperson?.name)}
-            </div>
-            {salesperson?.mobile && (
-              <div>
-                <span className="font-bold text-slate-700">{P("सेल्समन संपर्क", "Salesperson Phone")}:</span>{" "}
-                {salesperson.mobile}
-              </div>
-            )}
-            <div>
-              <span className="font-bold text-slate-700">{P("ऑर्डर स्थिती", "Order Status")}:</span>{" "}
-              <span className="font-bold text-emerald-700">{statusLabel}</span>
+          <div className="p-2 flex flex-col justify-center space-y-0.5">
+            <div>नोंदणी तारीख: {order.createdAt}</div>
+            <div className="font-bold">
+              सेल्समन (Booked by): {B(salesperson?.name, salesperson?.nameEn)}
             </div>
           </div>
         </div>
 
-        {/* Order Text Reference */}
-        {order?.transcribedText && (
-          <div className="p-2.5 rounded border border-emerald-200 bg-emerald-50/60 text-xs mb-4">
-            <span className="font-bold text-emerald-900 block text-[11px]">
-              {P("मूळ ऑर्डर मजकूर", "Original Order Text")}:
-            </span>
-            <p className="italic text-slate-800 mt-0.5">
-              &ldquo;{order.transcribedText}&rdquo;
-            </p>
+        {/* Picker, cross check and call */}
+        <div className="grid grid-cols-[2fr_2fr_1.3fr] border border-black mb-4 text-sm">
+          <div className="px-2 py-2 border-r border-black flex items-end">
+            माल काढणारा: <span className="flex-1 border-b border-black ml-1 mb-1" />
           </div>
-        )}
+          <div className="px-2 py-2 border-r border-black flex items-end">
+            क्रॉस चेक: <span className="flex-1 border-b border-black ml-1 mb-1" />
+          </div>
+          <div className="px-2 py-1">
+            <div>Call : Yes / No</div>
+            <div className="flex items-end">
+              Time: <span className="flex-1 border-b border-black ml-1 mb-1" />
+            </div>
+          </div>
+        </div>
 
-        {/* Itemized Table */}
-        <div className="mb-4">
-          <table className="w-full text-xs border-collapse border border-slate-300">
-            <thead>
-              <tr className="bg-slate-100 text-slate-900 border-b border-slate-300">
-                <th className="py-2 px-3 text-center border-r border-slate-300 w-12 font-bold">
-                  {P("अ.क्र.", "Sr.")}
-                </th>
-                <th className="py-2 px-3 text-left border-r border-slate-300 font-bold">
-                  {P("साहित्याचे नाव", "Item Description")}
-                </th>
-                <th className="py-2 px-3 text-center border-r border-slate-300 w-28 font-bold">
-                  {P("प्रमाण", "Quantity")}
-                </th>
-                <th className="py-2 px-3 text-center border-r border-slate-300 w-28 font-bold">
-                  {P("एकक", "Unit")}
-                </th>
-                <th className="py-2 px-3 text-center w-28 font-bold">
-                  {P("गोडाऊन तपासणी", "Check")}
-                </th>
+        {/* Items table */}
+        <h2 className="text-sm font-bold mb-1">ऑर्डरमधील वस्तू (ORDER ITEMS)</h2>
+        <table className="w-full border-collapse border border-black">
+          <thead>
+            <tr>
+              <th className="border border-black px-1 py-0.5 w-12 font-normal">Sr.<br />No</th>
+              <th className="border border-black px-1 py-0.5 font-normal">Item Description</th>
+              <th className="border border-black px-1 py-0.5 w-24 font-normal">माल काढला</th>
+              <th className="border border-black px-1 py-0.5 w-20 font-normal">Quantity</th>
+              <th className="border border-black px-1 py-0.5 w-16 font-normal">Unit</th>
+              <th className="border border-black px-1 py-0.5 w-16 font-normal">गोडाउन<br />तपासणी</th>
+            </tr>
+          </thead>
+          <tbody>
+            {order.items.map((it, idx) => {
+              const { name, unit } = printedItem(it, printLang);
+              return (
+                <tr key={idx} className="h-[24px]">
+                  <td className="border border-black px-1 text-center">{idx + 1}</td>
+                  <td className="border border-black px-2 font-bold">{name}</td>
+                  <td className="border border-black text-center"><CheckBox /></td>
+                  <td className="border border-black text-center">{it.quantity}</td>
+                  <td className="border border-black text-center">{unit}</td>
+                  <td className="border border-black text-center"><CheckBox /></td>
+                </tr>
+              );
+            })}
+            {Array.from({ length: Math.max(0, PRINT_MIN_ROWS - order.items.length) }).map((_, i) => (
+              <tr key={`blank-${i}`} className="h-[24px]">
+                {Array.from({ length: 6 }).map((__, c) => (
+                  <td key={c} className="border border-black" />
+                ))}
               </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {order?.items.map((it, idx) => {
-                const { name, unit } = printedItem(it, printLang);
-                return (
-                  <tr key={idx} className="hover:bg-slate-50/50">
-                    <td className="py-2 px-3 text-center font-bold text-slate-600 border-r border-slate-200">
-                      {idx + 1}
-                    </td>
-                    <td className="py-2 px-3 font-bold text-slate-900 border-r border-slate-200">{name}</td>
-                    <td className="py-2 px-3 text-center font-black text-slate-900 border-r border-slate-200 text-sm">
-                      {it.quantity}
-                    </td>
-                    <td className="py-2 px-3 text-center font-semibold text-slate-700 border-r border-slate-200">{unit}</td>
-                    <td className="py-2 px-3 text-center">
-                      <div className="w-4 h-4 border border-slate-400 rounded-xs mx-auto"></div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-            <tfoot>
-              <tr className="bg-slate-100 font-bold border-t-2 border-slate-300">
-                <td colSpan={2} className="py-2 px-3 text-right border-r border-slate-300">
-                  {P("एकूण वस्तू संख्या", "Total Items")}: {order?.items.length || 0}
-                </td>
-                <td className="py-2 px-3 text-center border-r border-slate-300 text-sm font-black">
-                  {totalQuantity}
-                </td>
-                <td colSpan={2} className="py-2 px-3 text-slate-500 text-[11px]">
-                  {P("(एकूण नग/किलो/लिटर प्रमाण)", "(Total quantity)")}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
+            ))}
+          </tbody>
+        </table>
+        <div className="grid grid-cols-2 border border-t-0 border-black text-base font-bold">
+          <div className="px-2 py-3 border-r border-black text-center">
+            एकूण वस्तू संख्या (Total Items): {order.items.length}
+          </div>
+          <div className="px-2 py-3 text-center">एकूण प्रमाण: {totalQuantity}</div>
         </div>
 
-        {/* Footer Note */}
-        <div className="mt-8 pt-3 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-400">
-          <span>
-            {P(
-              "* ही संगणकीय प्रणालीद्वारे तयार केलेली अधिकृत ऑर्डर पावती आहे.",
-              "* This is a computer-generated order receipt.",
-            )}
-          </span>
-          <span>
-            Jain Distributor, Pandharpur • Technology Partner: Inveon Technologies
-          </span>
-        </div>
+        {/* Note and signature */}
+        <p className="text-[10px] mt-4">• कृपया ऑर्डरमधील वस्तू व प्रमाण तपासून घ्यावे.</p>
+        <div className="text-right text-sm mt-6 pr-4">Signature</div>
       </div>
     </>
   );
