@@ -94,4 +94,6 @@ export interface Order {
   createdAtIso: string;
   /** ISO time after which the salesperson can no longer edit the order (30 min after confirming). */
   editableUntil?: string;
+  /** How many times the admin has printed the receipt (shown as WhatsApp-style ticks). */
+  printCount?: number;
 }

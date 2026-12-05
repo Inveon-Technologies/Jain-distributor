@@ -90,6 +90,8 @@ interface AppContextType {
   setOrderStatus: (orderId: string, status: Order["status"]) => Promise<Result>;
   /** Admin removes an order; it disappears from all lists and reports. */
   deleteOrder: (orderId: string) => Promise<Result>;
+  /** Admin printed the order receipt; returns the order with its new print count. */
+  recordOrderPrint: (orderId: string, language: "mr" | "en") => Promise<Order>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -453,6 +455,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       },
     );
 
+  const recordOrderPrint: AppContextType["recordOrderPrint"] = async (orderId, printLanguage) => {
+    const { data } = await apiFetch<{ data: Parameters<typeof toOrder>[0] }>(`/orders/${orderId}/prints`, {
+      method: "POST",
+      body: { language: printLanguage },
+    });
+    const updated = toOrder(data);
+    setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+    return updated;
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -492,6 +504,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updateOrder,
         setOrderStatus,
         deleteOrder,
+        recordOrderPrint,
       }}
     >
       {children}

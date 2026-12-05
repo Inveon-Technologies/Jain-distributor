@@ -15,6 +15,7 @@ import {
   ShoppingBag,
   Layers,
   Printer,
+  Search,
 } from "lucide-react";
 
 type PeriodType = "day" | "week" | "month" | "all";
@@ -77,6 +78,7 @@ export default function ReportsPage() {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [activeTab, setActiveTab] = useState<"salespersons" | "items" | "villages">("salespersons");
+  const [villageSearch, setVillageSearch] = useState("");
 
   const loadReport = useCallback(async () => {
     setLoading(true);
@@ -95,6 +97,15 @@ export default function ReportsPage() {
   useEffect(() => {
     loadReport();
   }, [loadReport]);
+
+  /** Villages matching the search box; each keeps its rank in the full list. */
+  const villageQuery = villageSearch.trim().toLowerCase();
+  const shownVillages = (report?.villages ?? [])
+    .map((vg, idx) => ({ vg, idx }))
+    .filter(({ vg }) =>
+      !villageQuery ||
+      [vg.villageName, vg.villageNameEn, vg.taluka, vg.district].some((f) => f?.toLowerCase().includes(villageQuery))
+    );
 
   const handleExport = async () => {
     setExporting(true);
@@ -432,6 +443,20 @@ export default function ReportsPage() {
         {/* Tab 3: Villages / Cities List (Highest Orders) */}
         {activeTab === "villages" && (
           <div className="overflow-x-auto">
+            {!loading && !!report?.villages.length && (
+              <div className="p-3 border-b border-slate-100">
+                <div className="relative max-w-sm">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                  <input
+                    type="search"
+                    value={villageSearch}
+                    onChange={(e) => setVillageSearch(e.target.value)}
+                    placeholder={mr ? "शहर / गाव, तालुका शोधा..." : "Search city / village or taluka..."}
+                    className="w-full pl-10 pr-4 py-2 rounded-2xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-primary/30"
+                  />
+                </div>
+              </div>
+            )}
             {loading ? (
               <div className="p-12 text-center text-slate-400 font-semibold">{mr ? "शहरांची माहिती लोड होत आहे..." : "Loading cities..."}</div>
             ) : !report?.villages.length ? (
@@ -449,7 +474,14 @@ export default function ReportsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {report.villages.map((vg, idx) => (
+                  {shownVillages.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="p-8 text-center text-slate-400">
+                        {mr ? "शोधाशी जुळणारे शहर / गाव नाही." : "No city or village matches your search."}
+                      </td>
+                    </tr>
+                  )}
+                  {shownVillages.map(({ vg, idx }) => (
                     <tr key={vg.villageId} className="hover:bg-slate-50 transition">
                       <td className="py-3 px-4 text-center font-bold text-slate-400">
                         {idx === 0 && <span className="inline-block px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-black mr-1">🥇 1</span>}

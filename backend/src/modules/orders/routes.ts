@@ -71,6 +71,7 @@ const ORDER_SELECT = `
          o.transcribed_text AS "transcribedText", o.items, o.status, o.notes,
          o.created_at AS "createdAt", o.updated_at AS "updatedAt",
          o.created_at + make_interval(mins => ${SALES_EDIT_WINDOW_MINUTES}) AS "editableUntil",
+         (SELECT count(*)::int FROM order_prints p WHERE p.order_id = o.id) AS "printCount",
          o.salesperson_id AS "salespersonId", o.village_id AS "villageId", o.shop_id AS "shopId",
          json_build_object('id', u.id, 'name', u.name, 'nameEn', u.name_en, 'mobile', u.mobile) AS salesperson,
          json_build_object('id', v.id, 'marathiName', v.marathi_name, 'englishName', v.english_name) AS village,
@@ -236,6 +237,22 @@ ordersRouter.patch("/:id", async (req, res) => {
       b.notes ?? null, b.status ?? null],
   );
   res.json({ data: await getOrder(id, user) });
+});
+
+const printBody = z.object({ language: z.enum(["mr", "en"]).optional() });
+
+/** POST /orders/:id/prints – admin printed the order receipt; the count drives the ticks in the order list. */
+ordersRouter.post("/:id/prints", requireAdmin, async (req, res) => {
+  const user = currentUser(req);
+  const { id } = parse(idParams, req.params);
+  const b = parse(printBody, req.body ?? {});
+  await getOrder(id, user);
+  await pool.query("INSERT INTO order_prints (order_id, printed_by, language) VALUES ($1, $2, $3)", [
+    id,
+    user.id,
+    b.language ?? null,
+  ]);
+  res.status(201).json({ data: await getOrder(id, user) });
 });
 
 /**
